@@ -1,9 +1,9 @@
-// Minha Biblioteca — lê e grava os livros e as marcas de leitura no Upstash Redis.
+// Minha Biblioteca — lê e grava os livros e as marcas de leitura no banco Neon.
 // Toda chamada precisa do token de sessão (Authorization: Bearer ...), obtido em /api/sessao.
 // GET                     -> { livros, leitura, diario, perfil }
 // POST { coll, id, value} -> grava um item (value null apaga)
 // POST { importar }       -> grava vários itens de uma vez (cópia dos dados)
-import { redis, cabecalhos, bloqueado, contaErro, lerToken, novoToken, RENOVAR_S } from "./_auth.js";
+import { banco, cabecalhos, bloqueado, contaErro, lerToken, novoToken, RENOVAR_S } from "./_auth.js";
 
 const COLECOES = ["livros", "leitura", "diario", "perfil"];
 const chave = (c) => "mb:" + c;
@@ -44,7 +44,7 @@ export default async function handler(req, res) {
   }
   try {
     if (req.method === "GET") {
-      const vals = await Promise.all(COLECOES.map((c) => redis.hgetall(chave(c))));
+      const vals = await Promise.all(COLECOES.map((c) => banco.hgetall(chave(c))));
       const out = {};
       COLECOES.forEach((c, i) => (out[c] = vals[i] || {}));
       if (sessao.exp - Math.floor(Date.now() / 1000) < RENOVAR_S) out._sessao = await novoToken();
@@ -62,19 +62,19 @@ export default async function handler(req, res) {
             if (x) limpos[id] = x;
           }
           total[c] = Object.keys(limpos).length;
-          if (total[c]) await redis.hset(chave(c), limpos);
+          if (total[c]) await banco.hset(chave(c), limpos);
         }
         return res.status(200).json({ ok: true, total });
       }
       const { coll, id, value } = corpo;
       if (!COLECOES.includes(coll) || typeof id !== "string" || !ID.test(id)) return res.status(400).json({ erro: "pedido inválido" });
       if (value === null) {
-        await redis.hdel(chave(coll), id);
+        await banco.hdel(chave(coll), id);
         return res.status(200).json({ ok: true });
       }
       const limpo = limpa(coll, id, value);
       if (!limpo) return res.status(400).json({ erro: "valor inválido" });
-      await redis.hset(chave(coll), { [id]: limpo });
+      await banco.hset(chave(coll), { [id]: limpo });
       return res.status(200).json({ ok: true });
     }
     res.setHeader("Allow", "GET, POST");
