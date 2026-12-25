@@ -27,7 +27,7 @@ const calmo=matchMedia('(prefers-reduced-motion:reduce)').matches;
 let P={},CH=[],KEY={};
 const VAZIO=()=>({livros:{},leitura:{},diario:{},perfil:{}});
 let D=VAZIO(),B=[],token=pega('mb-token')||'',carregou=false,ultima=0;
-const S={tela:'agora',atual:'',mao:[],mcat:'',cat:'',q:'',filtro:'todos',ordem:'',lista:false,marca:false,memo:{},form:null,planoAberto:false,missaoAberta:false};
+const S={tela:'agora',atual:'',mao:[],mcat:'',cat:'',q:'',filtro:'todos',ordem:'',lista:false,marca:false,memo:{},form:null,planoAberto:false,missaoAberta:false,notaAberta:false,fr:'tudo',de:'agora'};
 
 /* ---------- servidor ---------- */
 class Sessao extends Error{}
@@ -37,24 +37,25 @@ async function api(cam,corpo){
   if(r.status===401&&cam!=='sessao'){if(token){sai();aviso('Sua sessão acabou. Entre de novo.')}throw new Sessao('sessão')}
   if(!r.ok){const e=new Error(j.erro||'HTTP '+r.status);e.status=r.status;throw e}
   return j}
-function monta(){B=Object.entries(D.livros).map(([id,v])=>({id,t:v.t||'Sem título',a:v.a||'',c:v.c||'Outros',capa:v.capa||'',img:v.img||0,apagado:v.apagado||0})).map(b=>({...b,x:norm(b.t+' '+b.a)}))}
+function monta(){conta=null;B=Object.entries(D.livros).map(([id,v])=>({id,t:v.t||'Sem título',a:v.a||'',c:v.c||'Outros',capa:v.capa||'',img:v.img||0,ed:v.ed||'',isbn:v.isbn||'',apagado:v.apagado||0})).map(b=>({...b,x:norm(b.t+' '+b.a)}))}
 async function busca(){const j=await api('dados');if(j._sessao){token=j._sessao.token;guarda('mb-token',token)}D={livros:j.livros||{},leitura:j.leitura||{},diario:j.diario||{},perfil:j.perfil||{}};carregou=true;ultima=Date.now();monta();guarda('mb-dados',D)}
 let fila=Promise.resolve();
 /* muda na tela na hora; se o servidor recusar, desfaz e avisa */
 function grava(coll,id,v){
   if(!carregou){aviso('Sem conexão com a biblioteca. Nada foi alterado.');busca().then(refaz).catch(()=>{});return Promise.resolve(false)}
-  const old=D[coll][id];if(v===null)delete D[coll][id];else D[coll][id]=v;if(coll==='livros')monta();
+  conta=null;const old=D[coll][id];if(v===null)delete D[coll][id];else D[coll][id]=v;if(coll==='livros')monta();
   const p=fila.then(()=>api('dados',{coll,id,value:v})).then(()=>{guarda('mb-dados',D);return true}).catch(e=>{
-    if(old===undefined)delete D[coll][id];else D[coll][id]=old;if(coll==='livros')monta();
+    conta=null;if(old===undefined)delete D[coll][id];else D[coll][id]=old;if(coll==='livros')monta();
     if(!(e instanceof Sessao)){aviso('Não consegui salvar. Confira a internet e tente de novo.');refaz()}return false});
   fila=p;return p}
 
 /* ---------- consultas ---------- */
 const kd=c=>KEY[c]||'base';
 const vivos=()=>B.filter(b=>!b.apagado),por=id=>B.find(b=>b.id===id);
-const est=b=>D.leitura[b.id]?.s||'',lido=b=>est(b)==='lido';
+const est=b=>{const s=D.leitura[b.id]?.s||'';return s==='nao'?'':s},NOME={lido:'Lido',lendo:'Lendo',pausado:'Pausado',largado:'Não continuei'},lido=b=>est(b)==='lido';
 const lidos=()=>vivos().filter(lido).sort((a,b)=>(D.leitura[b.id].quando||'').localeCompare(D.leitura[a.id].quando||'')||a.t.localeCompare(b.t,'pt-BR'));
 const lendo=()=>vivos().filter(b=>est(b)==='lendo').sort((a,b)=>{const q=x=>D.leitura[x.id].ini||D.leitura[x.id].quando||'';return q(b).localeCompare(q(a))});
+const pausados=()=>vivos().filter(b=>est(b)==='pausado').sort((a,b)=>(D.leitura[b.id].quando||'').localeCompare(D.leitura[a.id].quando||''));
 const porCat=()=>{const n={};for(const b of vivos())n[b.c]=(n[b.c]||0)+1;return n};
 const cats=()=>{const n=porCat();return Object.keys(n).sort((a,b)=>n[b]-n[a])};
 const catsLidas=()=>new Set(vivos().filter(lido).map(b=>kd(b.c)).filter(k=>k!=='base'));
@@ -66,6 +67,12 @@ const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+Stri
 const dia=n=>{const d=new Date();d.setHours(12,0,0,0);d.setDate(d.getDate()+n);return d};
 const diaSem=(d=new Date())=>(d.getDay()+6)%7;
 const SEM=['seg','ter','qua','qui','sex','sáb','dom'],SEML=['segunda','terça','quarta','quinta','sexta','sábado','domingo'];
+const curta=q=>new Date(q).toLocaleDateString('pt-BR',{day:'numeric',month:'long',...(new Date(q).getFullYear()!==new Date().getFullYear()?{year:'numeric'}:{})});
+/* dias em que ela leu um livro (o dia guarda quais livros) */
+const leuNo=(id,d)=>{const x=D.diario[d];return!!x&&(x.l?x.l.includes(id):false)};
+const diasDe=id=>Object.keys(D.diario).filter(d=>leuNo(id,d));
+function comDia(id,d,liga){const x=D.diario[d],l=new Set(x?.l||[]);liga?l.add(id):l.delete(id);return l.size?{d:1,l:[...l]}:null}
+const notas=id=>D.leitura[id]?.notas||[];
 const agoraISO=()=>new Date().toISOString();
 
 /* ---------- desenho ---------- */
@@ -80,7 +87,7 @@ function capa(b,evita=''){
   const src=b.foto||(b.img&&FOTO.get(b.id+b.img))||b.capa;
   if(src)return`<span class="c" style="background:#1f0b3d"><img src="${h(src)}" alt="" width="200" height="300" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-de="${h(b.id)}"></span>`;
   if(b.img)return desenho(b,evita).replace('class="c"',`class="c" data-foto="${h(b.id)}"`);
-  return desenho(b,evita)}
+  return b.id&&b.id!=='novo'&&!b.capa?desenho(b,evita).replace('class="c"',`class="c" data-auto="${h(b.id)}"`):desenho(b,evita)}
 /* foto enviada: fica no servidor e chega depois que a tela aparece */
 const pedindo=new Set();
 async function chamaFotos(){
@@ -88,11 +95,21 @@ async function chamaFotos(){
   ids.forEach(id=>pedindo.add(id));
   const um=async()=>{while(ids.length&&token){const id=ids.shift(),b=por(id);if(!b)continue;try{const{img}=await api('capa?id='+encodeURIComponent(id));if(img){FOTO.set(id+b.img,img);$$('[data-foto]').filter(e=>e.dataset.foto===id).forEach(e=>e.outerHTML=capa(b))}}catch(e){pedindo.delete(id);if(e instanceof Sessao)return}}};
   await Promise.all([um(),um(),um(),um()])}
-let tF;new MutationObserver(()=>{clearTimeout(tF);tF=setTimeout(chamaFotos,60)}).observe(document.body,{childList:true,subtree:true});
+let tF;new MutationObserver(()=>{clearTimeout(tF);tF=setTimeout(()=>{chamaFotos();autoCapas()},60)}).observe(document.body,{childList:true,subtree:true});
 /* capa que não abre: volta para a capa desenhada */
 addEventListener('error',e=>{const i=e.target;if(i?.tagName==='IMG'&&i.dataset.de!==undefined){const b=por(i.dataset.de)||S.form;if(b)i.closest('.c').outerHTML=desenho({...b,id:i.dataset.de})}},true);
 const mao=l=>`<svg class="mao ${l}" viewBox="0 0 54 70" aria-hidden="true"><path d="M0 14Q22 0 42 6Q56 12 50 22Q58 28 50 36Q56 44 46 50Q48 60 34 60Q14 66 0 58Z" fill="#ff9ccb"/><path d="M26 22H49M26 36H49M24 50H45" stroke="#f0679f" stroke-width="3" stroke-linecap="round"/><path d="M-2 8H9V66H-2Z" fill="#ff4b2b"/></svg>`;
-const moca=(k,b,ex='')=>`<div class="moca">${P[k].svg}${b?`<div class="seg">${capa(b,P[k].b+P[k].r)}${ex}${mao('e')}${mao('d')}</div>`:''}</div>`;
+/* a personagem ganha um detalhe com 3, 7 e 15 livros lidos da categoria */
+const NIVEIS=[3,7,15],DET=['uma presilha de estrela','uma presilha de flor','óculos dourados'];
+let conta=null;const lidosC=k=>{if(!conta){conta={};vivos().filter(lido).forEach(b=>{const x=kd(b.c);conta[x]=(conta[x]||0)+1})}return conta[k]||0};
+const nivel=k=>k==='base'?0:NIVEIS.filter(n=>lidosC(k)>=n).length;
+const estrela='<path class="det" d="M0-25L7-8 25-7 11 5 16 23 0 13-16 23-11 5-25-7-7-8Z" transform="translate(88 320) rotate(-12) scale(1.25)" fill="#ffb81c" stroke="#1f0b3d" stroke-width="4" stroke-linejoin="round"/>';
+const flor='<g class="det" transform="translate(326 322) scale(1.15)"><g fill="#fff" stroke="#1f0b3d" stroke-width="3"><circle cx="0.0" cy="-13.0" r="10"/><circle cx="12.4" cy="-4.0" r="10"/><circle cx="7.6" cy="10.5" r="10"/><circle cx="-7.6" cy="10.5" r="10"/><circle cx="-12.4" cy="-4.0" r="10"/></g><circle r="9" fill="#ff4b2b"/></g>';
+const OCULOS=/<circle[^>]*r="42"[^>]*>|<path d="M196 218[^>]*>/g;
+function figura(k,n=nivel(k)){let v=P[k].svg;if(n>2)v=v.replace(OCULOS,m=>m.replace(/#ff4b2b/gi,'#ffb81c'));return n?v.replace(/<\/svg>\s*$/,(n>0?estrela:'')+(n>1?flor:'')+'</svg>'):v}
+/* fitas marcadoras: aparecem com 3, 7 e 14 dias de leitura do mesmo livro */
+const FITAS=[3,7,14],fitas=b=>{const n=b?.id&&D.leitura[b.id]?FITAS.filter(x=>diasDe(b.id).length>=x).length:0;return n?`<span class="fitas" aria-hidden="true">${'<i></i>'.repeat(n)}</span>`:''};
+const moca=(k,b,ex='',n)=>`<div class="moca">${figura(k,n)}${b?`<div class="seg">${fitas(b)}${capa(b,P[k].b+P[k].r)}${ex}${mao('e')}${mao('d')}</div>`:''}</div>`;
 
 /* ---------- animação ---------- */
 const mola='cubic-bezier(.34,1.56,.64,1)',sai_='cubic-bezier(.23,1,.32,1)';
@@ -114,7 +131,8 @@ const periodo=(d=new Date())=>Math.floor((new Date(d.getFullYear(),d.getMonth(),
 const iniP=p=>{const d=new Date(MARCO);d.setDate(d.getDate()+p*PER);return d};
 const noP=(q,p)=>!!q&&periodo(new Date(q))===p;
 const terminados=p=>vivos().filter(b=>{const l=D.leitura[b.id];return l?.s==='lido'&&l.jogo&&noP(l.quando,p)});
-const comecados=(p,via)=>Object.values(D.leitura).filter(l=>l.ini&&noP(l.ini,p)&&(!via||l.via===via)).length;
+/* maior número de dias lidos, no período, de um livro começado por aquele caminho */
+const diasVia=(p,via)=>Math.max(0,...Object.entries(D.leitura).filter(([,l])=>l.via===via&&noP(l.ini,p)).map(([id])=>diasDe(id).filter(d=>periodo(new Date(d+'T12:00:00'))===p).length));
 const diasP=p=>Object.keys(D.diario).filter(x=>periodo(new Date(x+'T12:00:00'))===p);
 const semanaCheia=p=>{const n={};diasP(p).forEach(x=>{const d=new Date(x+'T12:00:00');d.setDate(d.getDate()-diaSem(d));n[iso(d)]=(n[iso(d)]||0)+1});return Math.max(0,...Object.values(n))};
 const inedito=b=>{const k=kd(b.c),q=D.leitura[b.id].quando||'';return k!=='base'&&!vivos().some(o=>o.id!==b.id&&kd(o.c)===k&&lido(o)&&(D.leitura[o.id].quando||'')<q)};
@@ -122,25 +140,40 @@ const MIS={
   semana:{k:'fem',t:'Ler em 4 dias da mesma semana',de:4,n:semanaCheia},
   termina:{k:'rom',t:'Terminar um livro',de:1,n:p=>terminados(p).length},
   nova:{k:'his',t:'Terminar um livro de uma categoria que falta na coleção',de:1,n:p=>terminados(p).filter(inedito).length},
-  duelo:{k:'fan',t:'Começar o livro que ganhou um duelo',de:1,n:p=>comecados(p,'duelo')},
+  duelo:{k:'fan',t:'Ler em 3 dias o livro que ganhou um duelo',de:3,n:p=>diasVia(p,'duelo')},
   frase:{k:'poe',t:'Terminar um livro e escrever uma frase sobre ele',de:1,n:p=>terminados(p).filter(b=>D.leitura[b.id].frase).length},
   oito:{k:'cla',t:'Ler em 8 dias destas 4 semanas',de:8,n:p=>diasP(p).length},
-  carta:{k:'qua',t:'Começar um livro escondido por uma personagem',de:1,n:p=>comecados(p,'carta')},
-  sombra:{k:'det',t:'Começar um livro pelas sombras da coleção',de:1,n:p=>comecados(p,'sombra')},
-  plano:{k:'edu',t:'Escrever um plano de leitura e ler em 3 dias',de:3,n:p=>D.perfil.plano?Math.min(3,diasP(p).length):0}};
-const GRUPOS=[['semana','termina','nova'],['duelo','frase','oito'],['carta','sombra','plano']];
-const opcoes=p=>GRUPOS[((p%3)+3)%3];
+  carta:{k:'qua',t:'Ler em 3 dias um livro escondido por uma personagem',de:3,n:p=>diasVia(p,'carta')},
+  sombra:{k:'det',t:'Ler em 3 dias um livro achado nas sombras da coleção',de:3,n:p=>diasVia(p,'sombra')},
+  plano:{k:'edu',t:'Ter um plano de leitura e ler em 3 dias',de:3,n:p=>D.perfil.plano?diasP(p).length:0},
+  notas:{k:'fil',t:'Anotar onde parou em 3 dias',de:3,n:p=>new Set(vivos().flatMap(b=>notas(b.id)).filter(n=>noP(n.em,p)).map(n=>iso(new Date(n.em)))).size},
+  volta:{k:'cie',t:'Retomar um livro pausado e ler em 3 dias',de:3,n:p=>diasVia(p,'volta')},
+  outro:{k:'pol',t:'Terminar mais um livro de uma categoria da sua coleção',de:1,n:p=>terminados(p).filter(b=>kd(b.c)!=='base'&&!inedito(b)).length}};
+const GRUPOS=[['semana','termina','nova'],['duelo','frase','oito'],['carta','sombra','plano'],['notas','volta','outro']];
+const opcoes=p=>GRUPOS[((p%4)+4)%4];
 const missao=()=>{const p=periodo(),m=D.perfil.missao;return m&&m.p===p&&MIS[m.k]?m.k:''};
 const estadoM=()=>{const k=missao();return k?Math.min(MIS[k].de,MIS[k].n(periodo())):0};
 /* avisa quando uma ação completa a missão escolhida */
 function comMissao(f){const k=missao(),a=estadoM(),r=f(),b=estadoM();return{r,feita:!!k&&a<MIS[k].de&&b>=MIS[k].de}}
 
 /* ---------- telas ---------- */
-function semana(){const t=diaSem();return`<ol class="dias" aria-label="Dias em que você leu nesta semana">${SEM.map((n,i)=>{const id=iso(dia(i-t)),ok=!!D.diario[id];return`<li class="${ok?'ok':''}"><button data-a="dia" data-id="${id}" data-i="${i}" aria-pressed="${ok}" aria-label="${i===t?'Hoje':SEML[i]}" ${i>t?'disabled':''}><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l5 5 9-11"/></svg></i>${i===t?'hoje':n}</button></li>`}).join('')}</ol>`}
-const hojeLeu=()=>!!D.diario[iso(new Date())];
-function plano(){const p=D.perfil.plano;
-  if(S.planoAberto)return`<form class="sec plano" data-f="plano" style="${cor('#6d3df2')}"><h2>Meu plano</h2><label>Quando eu…<input class="campo" id="pq" maxlength="120" placeholder="terminar o jantar" value="${h(p?.quando)}" autocomplete="off"></label><label>vou ler…<input class="campo" id="po" maxlength="120" placeholder="10 minutos no sofá" value="${h(p?.oque)}" autocomplete="off"></label><div class="dupla"><button class="btn m">Salvar plano</button><button type="button" class="btn o" data-a="planoFecha">Cancelar</button></div></form>`;
-  return`<section class="sec plano" style="${cor('#6d3df2')}"><h2>Meu plano</h2>${p?`<p class="t dito">Quando eu ${h(p.quando)}, vou ler ${h(p.oque)}.</p><div class="dupla"><button class="btn w" data-a="planoAbre">Mudar</button><button class="btn o" data-a="planoTira">Tirar</button></div>`:`<p>Escolha o momento e o lugar em que você vai ler.</p><button class="btn m wide" data-a="planoAbre">Escrever meu plano</button>`}</section>`}
+function semana(){const t=diaSem();return`<ol class="dias" aria-label="Dias desta semana em que você leu este livro">${SEM.map((n,i)=>{const id=iso(dia(i-t)),ok=leuNo(S.atual,id);return`<li class="${ok?'ok':''}"><button data-a="dia" data-id="${id}" data-i="${i}" aria-pressed="${ok}" aria-label="${i===t?'Hoje':SEML[i]}" ${i>t?'disabled':''}><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l5 5 9-11"/></svg></i>${i===t?'hoje':n}</button></li>`}).join('')}</ol>`}
+const hojeLeu=()=>leuNo(S.atual,iso(new Date()));
+/* perguntas que trocam a cada anotação */
+const PERG=['O que acabou de acontecer?','O que você quer descobrir na próxima vez?','Que trecho você quer guardar?','Com o que você não concordou?','O que esta parte lembrou?','Qual ideia você contaria para alguém?'];
+const PFIM=['O que ficou deste livro para você?','Para quem você indicaria este livro, e por quê?','O que você pensa diferente depois deste livro?'];
+const pfim=id=>PFIM[hash(id)%PFIM.length];
+function parou(b){const N=notas(b.id),n=N[N.length-1],k=kd(b.c),q=PERG[N.length%PERG.length];
+  if(S.notaAberta)return`<form class="parou" data-f="nota" data-id="${h(b.id)}"><label>Onde você parou?<input class="campo" id="no" maxlength="80" placeholder="Página 84, capítulo 5…" autocomplete="off"></label><label>${q}<textarea class="campo area" id="nx" maxlength="500" rows="3" data-p="${h(q)}"></textarea></label><p>Salvar também marca a leitura de hoje.</p><button class="btn wide ${bot(k)}">Salvar</button><button class="btn o wide" type="button" data-a="notaFecha">Cancelar</button></form>`;
+  return`${n?`<div class="parou"><b>${n.onde?`Você parou em: ${h(n.onde)}`:'Sua última anotação'}</b>${n.texto?`<p class="cita">${h(n.texto)}</p>`:''}<small>${curta(n.em)}</small>${N.length>1?`<button class="lig" data-a="frases" data-fr="${h(b.id)}">Ver as ${N.length} anotações</button>`:''}</div>`:''}`}
+/* uma frase antiga por dia */
+function destaque(){const L=vivos().flatMap(b=>[...(D.leitura[b.id]?.frase?[{b,t:D.leitura[b.id].frase,q:D.leitura[b.id].quando}]:[]),...(b.id===S.atual?[]:notas(b.id).filter(n=>n.texto).map(n=>({b,t:n.texto,q:n.em})))]);
+  if(!L.length)return`<section class="sec destaque" style="${cor('#6d3df2')}"><h2>Minhas frases</h2><p>O que você escrever sobre os livros volta a aparecer aqui, uma frase por dia.</p></section>`;
+  const x=L.sort((a,b)=>(a.q||'').localeCompare(b.q||'')||a.b.id.localeCompare(b.b.id))[hash(iso(new Date()))%L.length];
+  return`<section class="sec destaque" style="${cor('#6d3df2')}"><h2>Você escreveu</h2><div class="lembra"><button data-a="ficha" data-id="${h(x.b.id)}" aria-label="Abrir ${h(x.b.t)}">${capa(x.b)}</button><div><p class="t dito">${h(x.t)}</p><p>Sobre ${h(x.b.t)}</p></div></div><button class="btn w wide" data-a="frases" data-fr="tudo">Ver minhas frases</button></section>`}
+function plano(){const p=D.perfil.plano,k=S.atual?kd(por(S.atual).c):'base';
+  if(S.planoAberto)return`<form class="parou plano" data-f="plano"><label>Quando eu…<input class="campo" id="pq" maxlength="120" placeholder="terminar o jantar" value="${h(p?.quando)}" autocomplete="off"></label><label>vou ler…<input class="campo" id="po" maxlength="120" placeholder="10 minutos no sofá" value="${h(p?.oque)}" autocomplete="off"></label><button class="btn wide ${bot(k)}">Salvar plano</button><div class="dupla"><button type="button" class="btn o" data-a="planoFecha">Cancelar</button>${p?'<button type="button" class="btn o" data-a="planoTira">Tirar o plano</button>':''}</div></form>`;
+  return p?`<p class="meuplano"><b class="dito2">Quando eu ${h(p.quando)}, vou ler ${h(p.oque)}.</b> <button class="lig" data-a="planoAbre">Mudar</button></p>`:`<button class="lig" data-a="planoAbre">Escrever meu plano de leitura</button>`}
 function missoes(){const p=periodo(),k=missao(),ate=iniP(p+1);ate.setDate(ate.getDate()-1);
   const li=(x,b)=>{const m=MIS[x],n=Math.min(m.de,m.n(p)),f=n>=m.de;return`<li class="${b&&f?'feita':''}">${b?'':`<button data-a="missao" data-k="${x}">`}<span class="q" style="background:${P[m.k].b}">${moca(m.k)}</span><b>${m.t}</b><span class="n">${b?(f?'Feita':n+' de '+m.de):'Escolher'}</span>${b?'':'</button>'}</li>`};
   const abre=!k||S.missaoAberta;
@@ -148,14 +181,17 @@ function missoes(){const p=periodo(),k=missao(),ate=iniP(p+1);ate.setDate(ate.ge
 function agora(){const E=lendo(),b=E.find(x=>x.id===S.atual)||E[0],k=b?kd(b.c):'base',p=P[k],C=cats().filter(c=>c!=='Revistas');S.atual=b?.id||'';
   return`<div class="duas"><div class="esq" style="background:${p.r}"><section class="palco ${b?'mostra':''}" style="${cor(p.b)};--r:${p.r}"><h1>${b?'Lendo agora':'Minha biblioteca'}</h1>${moca(k,b)}</section>
   <section class="fala" style="${cor(p.r)}">${b?`<h2><button data-a="ficha" data-id="${h(b.id)}">${h(b.t)}</button></h2><p>${h(b.a||'Autor a completar')}</p><p class="cat">${h(b.c)}</p>
+  ${parou(b)}${plano()}
   <button class="btn wide ${bot(k)}" id="li" data-a="li">${hojeLeu()?'Lido hoje':'Hoje eu li'}</button>${semana()}
-  <div class="dupla"><button class="btn o" data-a="fim">Terminei</button><button class="btn o" data-a="parei">Parei de ler</button></div>
-  ${E.length>1?`<p class="cat">Também lendo</p><div class="tambem">${E.filter(x=>x.id!==b.id).map(x=>`<button data-a="atual" data-id="${h(x.id)}" aria-label="Mostrar ${h(x.t)}">${capa(x)}</button>`).join('')}</div>`:''}`:`<h2>Qual vem agora?</h2><p>Você tem ${plu(monte('').length,'livro','livros')} para começar.</p>`}</section></div>
+  ${S.notaAberta?'':'<button class="btn wide o" data-a="notaAbre">Anotar onde parei</button>'}<button class="btn wide o" data-a="fim">Terminei</button>
+  <div class="dupla"><button class="btn o" data-a="pausa">Pausar</button><button class="btn o" data-a="larga">Não quero continuar</button></div>
+  ${E.length>1?`<p class="cat">Também lendo</p><div class="tambem">${E.filter(x=>x.id!==b.id).map(x=>`<button data-a="atual" data-id="${h(x.id)}" aria-label="Mostrar ${h(x.t)}">${capa(x)}</button>`).join('')}</div>`:''}`:`<h2>Qual vem agora?</h2><p>Veja o que as personagens trouxeram ou faça um duelo.</p>`}</section></div>
   <div class="dir"><section class="sec" id="depois" style="${cor('#ff9ccb')}"><h2>${b?'E depois?':'Três livros'}</h2><p>Cada personagem esconde um livro que você tem e não leu. Toque para ver.</p><div class="tres" id="mao"></div>
   <label class="esc">Sortear de<select class="campo" id="mcat"><option value="">todas as categorias</option>${C.map(c=>`<option ${c===S.mcat?'selected':''}>${h(c)}</option>`).join('')}</select></label>
   <button class="btn w wide" data-a="sorteia">Trocar as três</button><button class="btn wide" data-a="duelo">Fazer um duelo de livros</button></section>
-  ${plano()}${missoes()}
-  <section class="nota"><p>Conta</p><button class="btn o" data-a="exporta">Baixar cópia dos dados</button><button class="btn o" data-a="importa">Restaurar de uma cópia</button><div class="dupla"><button class="btn o" data-a="sair">Sair</button><button class="btn o" data-a="sairTodos">Sair de todos os aparelhos</button></div></section></div></div>`}
+  ${pausados().length?`<section class="sec pausados" style="${cor('#cfb8ff')}"><h2>Pausados</h2><p>Suas anotações continuam guardadas.</p><div class="linhaP">${pausados().map(x=>{const n=notas(x.id).slice(-1)[0];return`<div><button data-a="ficha" data-id="${h(x.id)}" aria-label="Abrir ${h(x.t)}">${capa(x)}</button><div><b>${h(x.t)}</b>${n?.onde?`<span>Parou em: ${h(n.onde)}</span>`:''}<button class="btn" data-a="ler" data-via="volta" data-id="${h(x.id)}" aria-label="Retomar ${h(x.t)}">Retomar</button></div></div>`}).join('')}</div></section>`:''}
+  ${destaque()}${missoes()}
+  <section class="nota"><p>Conta</p><button class="btn o" data-a="autoCapas" aria-pressed="${AUTO()}">Capas automáticas: ${AUTO()?'ligadas':'desligadas'}</button><button class="btn o" data-a="exporta">Baixar cópia dos dados</button><button class="btn o" data-a="importa">Restaurar de uma cópia</button><div class="dupla"><button class="btn o" data-a="sair">Sair</button><button class="btn o" data-a="sairTodos">Sair de todos os aparelhos</button></div></section></div></div>`}
 const cartaH=(c,i)=>{const b=por(c.id);if(!b)return'';const k=kd(b.c);return c.v?`<button class="sorte" data-a="ficha" data-id="${h(b.id)}" data-via="carta" aria-label="Ver ${h(b.t)}">${capa(b)}</button><b>${h(b.t)}</b><button class="btn" data-a="ler" data-via="carta" data-id="${h(b.id)}" aria-label="Ler ${h(b.t)}">Ler</button>`:`<button class="sorte" data-a="vira" data-i="${i}" style="background:${P[k].b}" aria-label="Ver o livro escondido de ${h(b.c)}">${moca(k)}</button><b>${h(b.c)}</b>`};
 function sorteia(){const antes=new Set(S.mao.map(c=>c.id)),M=monte(S.mcat);let F=mist(M.filter(b=>!antes.has(b.id)));if(F.length<3)F=[...F,...mist(M.filter(b=>antes.has(b.id)))];
   const v=new Set(),o=[];for(const b of F){if(!S.mcat&&v.has(b.c))continue;v.add(b.c);o.push({id:b.id,v:0});if(o.length===3)break}S.mao=o;guarda('mb-mao',{mao:S.mao,mcat:S.mcat})}
@@ -163,50 +199,59 @@ function poeMao(){const m=$('#mao');if(!m)return;const ok=S.mao.filter(c=>{const
   m.innerHTML=S.mao.map((c,i)=>`<div>${cartaH(c,i)}</div>`).join('')||'<p style="grid-column:1/-1;font-weight:700">Não há livros não lidos nesta escolha.</p>'}
 
 function lista(){const q=norm(S.q.trim()),az=(a,b)=>a.t.localeCompare(b.t,'pt-BR');
-  const L=vivos().filter(b=>(!S.cat||b.c===S.cat)&&(!q||b.x.includes(q))&&(S.filtro==='todos'||(S.filtro==='lidos'?lido(b):!est(b))));
+  const L=vivos().filter(b=>(!S.cat||b.c===S.cat)&&(!q||b.x.includes(q))&&(S.filtro==='todos'||(S.filtro==='lidos'?lido(b):S.filtro==='parados'?['pausado','largado'].includes(est(b)):!est(b))));
   if(S.ordem==='c')return L.sort((a,b)=>a.c.localeCompare(b.c,'pt-BR')||az(a,b));if(S.ordem==='a')return L.sort((a,b)=>(a.a||'zz').localeCompare(b.a||'zz','pt-BR')||az(a,b));
   if(S.ordem==='t'||q||S.lista)return L.sort(az);const f=b=>b.img||b.capa?1:0;return L.sort((a,b)=>f(b)-f(a)||hash(a.id)-hash(b.id))}
 let lim=48;
-const selo=b=>est(b)?`<span class="selo">${lido(b)?'Lido':'Lendo'}</span>`:'';
-const capaB=b=>`<button class="capa" data-a="${S.marca?'marca':'ficha'}" data-id="${h(b.id)}" ${S.marca?`aria-pressed="${lido(b)}"`:''} aria-label="${h([b.t,b.a,est(b)||'não lido'].filter(Boolean).join(', '))}">${capa(b)}${selo(b)}</button>`;
+const selo=b=>est(b)?`<span class="selo">${NOME[est(b)]}</span>`:'';
+const capaB=b=>`<button class="capa" data-a="${S.marca?'marca':'ficha'}" data-id="${h(b.id)}" ${S.marca?`aria-pressed="${lido(b)}"`:''} aria-label="${h([b.t,b.a,NOME[est(b)]||'não lido'].filter(Boolean).join(', '))}">${capa(b)}${selo(b)}</button>`;
 function grade(){const L=lista(),q=S.q.trim();
   const r=q?`<h2 class="resp" role="status">${L.length?`Sim. Você tem ${plu(L.length,'livro','livros')}.`:S.cat||S.filtro!=='todos'?'Nada com estes filtros.':'Não. Você não tem.'}</h2>`:'';
   if(!L.length)return`${r}<div class="nada"><p>${q&&(S.cat||S.filtro!=='todos')?'A busca olhou só os filtros marcados acima.':q?`Nenhum título ou autor com “${h(q)}”.`:'Nenhum livro aqui.'}</p>${S.cat||S.filtro!=='todos'?'<button class="btn o" data-a="limpaF">Tirar os filtros</button>':''}<button class="btn" data-a="addQ">Adicionar ${q?'este livro':'um livro'}</button></div>`;
-  if(S.lista&&!S.marca)return`${r}<ul class="linhas">${L.slice(0,lim*2).map(b=>`<li><button data-a="ficha" data-id="${h(b.id)}"><b>${h(b.t)}</b><span>${h(b.a||'Autor a completar')}</span>${est(b)?`<em>${lido(b)?'Lido':'Lendo'}</em>`:''}</button></li>`).join('')}</ul>`;
+  if(S.lista&&!S.marca)return`${r}<ul class="linhas">${L.slice(0,lim*2).map(b=>`<li><button data-a="ficha" data-id="${h(b.id)}"><b>${h(b.t)}</b><span>${h(b.a||'Autor a completar')}</span>${est(b)?`<em>${NOME[est(b)]}</em>`:''}</button></li>`).join('')}</ul>`;
   return`${r}<div class="grade">${L.slice(0,lim).map(capaB).join('')}</div>`}
-function contas(){const V=vivos(),l=V.filter(lido).length,e=V.filter(b=>est(b)==='lendo').length;return`${plu(l,'lido','lidos')}<br>${e} lendo<br>${V.length-l-e} por ler`}
+function contas(){const V=vivos(),l=V.filter(lido).length,e=V.filter(b=>est(b)==='lendo').length;const p=pausados().length;return`${plu(l,'lido','lidos')}<br>${e} lendo${p?`<br>${plu(p,'pausado','pausados')}`:''}`}
 function tenho(){const n=porCat(),ap=B.filter(b=>b.apagado).length;
   return`<section class="topo-n"><div class="l"><h1 id="total">${vivos().length}</h1><p id="contas">${contas()}</p></div><h2>livros meus</h2><input class="campo" id="q" type="search" enterkeyhint="search" autocomplete="off" aria-label="Buscar nos meus livros" placeholder="Eu tenho este livro?" value="${h(S.q)}"></section>
   <section class="sec filtros"><h2>Categorias</h2><div class="rola">${cats().map(c=>`<button class="catb" data-a="cat" data-c="${h(c)}" aria-pressed="${S.cat===c}"><span class="q" style="background:${P[kd(c)].b}">${moca(kd(c))}</span><span>${h(c)}</span><span>${plu(n[c],'livro','livros')}</span></button>`).join('')}</div>
-  <div class="linha">${[['todos','Todos'],['nao','Não lidos'],['lidos','Lidos']].map(([k,t])=>`<button class="btn ${S.filtro===k?'':'o'}" data-a="filtro" data-k="${k}" aria-pressed="${S.filtro===k}">${t}</button>`).join('')}</div>
+  <div class="linha">${[['todos','Todos'],['nao','Não lidos'],['lidos','Lidos'],...(vivos().some(b=>['pausado','largado'].includes(est(b)))?[['parados','Pausados e não continuados']]:[])].map(([k,t])=>`<button class="btn ${S.filtro===k?'':'o'}" data-a="filtro" data-k="${k}" aria-pressed="${S.filtro===k}">${t}</button>`).join('')}</div>
   <div class="linha"><select class="campo" id="ordem" aria-label="Ordem dos livros">${[['','Misturados'],['t','Por título'],['a','Por autor'],['c','Por categoria']].map(([v,t])=>`<option value="${v}" ${S.ordem===v?'selected':''}>${t}</option>`).join('')}</select><button class="btn o" data-a="modo">${S.lista?'Ver capas':'Ver lista'}</button></div>
   <div class="linha"><button class="btn o" data-a="marcar">Marcar vários lidos</button>${ap?`<button class="btn o" data-a="apagados">Apagados (${ap})</button>`:''}</div></section>
   ${S.marca?'<div class="barra" role="status"><b>Toque nas capas dos livros que você já leu. Toque de novo para desfazer.</b><button class="btn m" data-a="pronto">Pronto</button></div>':''}<div id="g">${grade()}</div>`}
 
-function colecao(){const T=catsLidas(),n=porCat(),g=CH.filter(k=>T.has(k)),f=CH.filter(k=>!T.has(k)&&n[P[k].n]),L=lidos(),V=vivos().length;
-  return`<section class="sec cab" style="${cor('#6d3df2')}"><h1>${g.length} de ${CH.length}</h1><h2>personagens na coleção</h2><p>Termine um livro de uma categoria e a personagem dela entra aqui, com o livro na mão.</p></section>
-  <section class="par">${g.map((k,i)=>`<button class="ganha ${g.length%2&&i===g.length-1?'larga':''}" data-a="verCat" data-c="${h(P[k].n)}" style="--r:${P[k].r};${cor(P[k].b)}"><span><span class="t">${h(P[k].n)}</span>${L.filter(b=>kd(b.c)===k).length} de ${n[P[k].n]||0}</span>${moca(k,L.find(b=>kd(b.c)===k))}</button>`).join('')}</section>
-  ${f.length?`<section class="sec"><h2>${f.length===1?'Falta 1':'Faltam '+f.length}</h2><p>Toque em uma sombra para sortear um livro dessa categoria.</p><div class="falta">${f.map(k=>`<button data-a="quero" data-k="${k}"><span class="q">${moca(k)}</span>${h(P[k].n)}</button>`).join('')}</div></section>`:''}
-  <section class="sec" style="${cor('#ffb81c')}"><h2>Já li</h2><p>${L.length?`Você já leu ${L.length} dos ${V} livros que tem.`:'Nenhum livro marcado como lido.'}</p><button class="btn wide" data-a="marcar">Marcar livros que já li</button></section>
+function colecao(){const T=catsLidas(),n=porCat(),g=CH.filter(k=>T.has(k)),f=CH.filter(k=>!T.has(k)&&n[P[k].n]),L=lidos();
+  return`<section class="sec cab" style="${cor('#6d3df2')}"><h1>${g.length} de ${CH.length}</h1><h2>personagens na coleção</h2><p>Termine um livro de uma categoria e a personagem dela entra aqui, com o livro na mão. Com mais livros da mesma categoria, ela ganha detalhes novos.</p></section>
+  <section class="par">${g.map((k,i)=>`<button class="ganha ${g.length%2&&i===g.length-1?'larga':''}" data-a="verCat" data-c="${h(P[k].n)}" style="--r:${P[k].r};${cor(P[k].b)}"><span><span class="t">${h(P[k].n)}</span>${plu(lidosC(k),'lido','lidos')}${nivel(k)<3?`<span>${DET[nivel(k)][0].toUpperCase()+DET[nivel(k)].slice(1)} com ${NIVEIS[nivel(k)]} lidos</span>`:''}</span>${moca(k,L.find(b=>kd(b.c)===k))}</button>`).join('')}</section>
+  ${f.length?`<section class="sec"><h2>Nas sombras</h2><p>Toque em uma sombra para sortear um livro dessa categoria.</p><div class="falta">${f.map(k=>`<button data-a="quero" data-k="${k}"><span class="q">${moca(k,null,'',0)}</span>${h(P[k].n)}</button>`).join('')}</div></section>`:''}
+  <section class="sec" style="${cor('#ffb81c')}"><h2>Já li</h2><p>${L.length?`${plu(L.length,'livro lido','livros lidos')}.`:'Nenhum livro marcado como lido.'}</p><button class="btn w wide" data-a="frases" data-fr="tudo">Ver minhas frases</button><button class="btn wide" data-a="marcar">Marcar livros que já li</button></section>
   <div class="grade lidos">${L.map(b=>`<button class="capa" data-a="ficha" data-id="${h(b.id)}" aria-label="${h(b.t)}, ${h(b.a)}">${capa(b)}</button>`).join('')}</div>`}
 
-const formVazio=(t='')=>({id:'',t,a:'',c:cats()[0]||'Romance e conto',capa:'',img:0,foto:''});
+function frases(){const f=S.fr,um=f!=='tudo'&&f!=='fim'&&f!=='meio'?por(f):null;
+  const L=vivos().filter(b=>!um||b.id===um.id).flatMap(b=>[...(D.leitura[b.id]?.frase&&f!=='meio'?[{b,t:D.leitura[b.id].frase,q:D.leitura[b.id].quando,fim:1}]:[]),...(f==='fim'?[]:notas(b.id).map((n,i)=>({b,i,t:n.texto,onde:n.onde,p:n.p,q:n.em})))]).sort((a,b)=>(b.q||'').localeCompare(a.q||''));
+  return`<section class="sec cab" style="${cor('#6d3df2')}"><button class="lig" data-a="voltaF">Voltar</button><h1 class="hf">Minhas frases</h1><p>${um?`Anotações de ${h(um.t)}.`:'O que você escreveu durante e depois dos livros.'}</p><div class="linha">${[['tudo','Tudo'],['fim','Ao terminar'],['meio','Durante a leitura']].map(([k,t])=>`<button class="btn ${f===k?'m':'o'}" data-a="fr" data-k="${k}" aria-pressed="${f===k}">${t}</button>`).join('')}</div></section>
+  <section class="sec">${L.length?`<ul class="escritos">${L.map(x=>`<li><button data-a="ficha" data-id="${h(x.b.id)}" aria-label="Abrir ${h(x.b.t)}">${capa(x.b)}</button><div>${x.p&&x.t?`<small>${h(x.p)}</small>`:''}${x.t?`<p class="t">${h(x.t)}</p>`:''}${x.onde?`<p>Parou em: ${h(x.onde)}</p>`:''}<small>${h(x.b.t)}${x.q?', '+curta(x.q):''}</small>${x.fim?'':`<button class="lig" data-a="notaEdita" data-id="${h(x.b.id)}" data-i="${x.i}" aria-label="Editar anotação de ${h(x.b.t)}">Editar</button>`}</div></li>`).join('')}</ul>`:`<p>Nada escrito ainda. Toque em “Anotar onde parei” durante uma leitura.</p>`}</section>`}
+const formVazio=(t='')=>({id:'',t,a:'',c:cats()[0]||'Romance e conto',capa:'',img:0,foto:'',ed:'',isbn:''});
 function previa(){const f=S.form;return{...f,id:f.id||'novo',img:f.foto||f.capa?0:f.img}}
 function novo(){const f=S.form||=formVazio(),k=kd(f.c),tem=f.foto||f.capa||f.img;
   return`<div class="duas"><div class="esq" style="background:${P[k].r}"><section class="palco mostra" style="${cor(P[k].b)};--r:${P[k].r}"><h1>${f.id?'Editar livro':'Livro novo'}</h1>${moca(k,previa())}</section><div class="fala vazia" style="${cor(P[k].r)}"></div></div>
-  <form class="sec novo" data-f="livro" style="${cor(P[k].r)}" novalidate><label>Título<input class="campo" id="nt" maxlength="300" value="${h(f.t)}" autocomplete="off" aria-describedby="erro"></label><p id="erro" class="erro" role="alert" hidden></p><label>Autor<input class="campo" id="na" maxlength="200" value="${h(f.a)}" autocomplete="off"></label>
-  <div class="grupo"><b>Capa</b><button class="btn w" type="button" data-a="buscaCapa">Buscar capa na internet</button><button class="btn w" type="button" data-a="fotoCapa">Usar uma foto</button>${tem?'<button class="btn o" type="button" data-a="tiraCapa">Tirar esta capa</button>':''}<div id="achadas" aria-live="polite"></div></div>
+  <form class="sec novo" data-f="livro" style="${cor(P[k].r)}" novalidate>
+  <div class="grupo procura"><b>${f.id?'Procurar outra edição':'Procurar o livro'}</b><button class="btn w" type="button" data-a="scan">Ler código de barras</button>
+  <div id="scan" hidden><video id="scan-v" playsinline muted autoplay></video><p id="scan-msg" role="status"></p><button class="btn o wide" type="button" data-a="scanPara">Cancelar leitura</button></div>
+  <label for="eq">Título, autoria, editora, tradução ou ISBN</label><div class="junto"><input class="campo" id="eq" type="search" maxlength="120" enterkeyhint="search" autocomplete="off" value="${h(f.eq??(f.t?(f.t.split(/[(:;/]/)[0].trim()+(/^(an[oô]nimo|v[aá]rios)/i.test(f.a)?'':' '+f.a.split(/[,;(]/)[0])).trim():''))}"><button class="btn w" type="button" data-a="buscaEd">Buscar</button></div><div id="achadas" aria-live="polite">${achadasH()}</div></div>
+  <label>Título<input class="campo" id="nt" maxlength="300" value="${h(f.t)}" autocomplete="off" aria-describedby="erro"></label><p id="erro" class="erro" role="alert" hidden></p><label>Autor<input class="campo" id="na" maxlength="200" value="${h(f.a)}" autocomplete="off"></label><label>Edição<input class="campo" id="ne" maxlength="200" value="${h(f.ed)}" placeholder="Editora, ano, tradução" autocomplete="off"></label>
+  <div class="grupo"><b>Capa</b><button class="btn w" type="button" data-a="fotoCapa">Usar uma foto</button>${tem?'<button class="btn o" type="button" data-a="tiraCapa">Tirar esta capa</button>':''}</div>
   <label>Categoria<input class="campo" id="nc" maxlength="60" value="${h(f.c)}" list="lc" autocomplete="off"><datalist id="lc">${[...new Set([...CH.map(x=>P[x].n),...cats()])].map(c=>`<option value="${h(c)}">`).join('')}</datalist></label>
   <div class="bolas">${CH.map(x=>`<button type="button" data-a="ncat" data-k="${x}" aria-label="${h(P[x].n)}" aria-pressed="${x===k}" style="background:${P[x].b}">${moca(x)}</button>`).join('')}</div>
   <button class="btn wide ${bot(k)}" id="salvar">${f.id?'Salvar alterações':'Salvar livro'}</button>${f.id?'<button class="btn wide o" type="button" data-a="cancela">Cancelar</button>':''}</form></div>`}
-function lerForm(){if(S.form&&$('#nt')){S.form.t=$('#nt').value;S.form.a=$('#na').value;S.form.c=$('#nc').value.trim()||'Outros'}}
+function lerForm(){if(S.form&&$('#nt')){S.form.t=$('#nt').value;S.form.a=$('#na').value;S.form.ed=$('#ne').value;S.form.eq=$('#eq').value;S.form.c=$('#nc').value.trim()||'Outros'}}
 
 function entrar(erro=''){return`<div class="porta"><section class="palco" style="${cor('#6d3df2')};--r:#ffb81c"><h1>Minha biblioteca</h1>${moca('base')}</section><form class="fala" data-f="entrar" style="${cor('#ffb81c')}"><input type="text" name="username" value="biblioteca" autocomplete="username" hidden><label>Senha<input class="campo" id="senha" type="password" name="password" autocomplete="current-password" required></label><p class="erro" role="alert" ${erro?'':'hidden'}>${h(erro)}</p><button class="btn wide">Entrar</button></form></div>`}
 function vazia(){return`<div class="porta"><section class="palco" style="${cor('#ff9ccb')};--r:#1f0b3d"><h1>Biblioteca vazia</h1>${moca('base')}</section><section class="fala" style="${cor('#1f0b3d')}"><h2>Traga seus livros</h2><p>Escolha o arquivo com a cópia dos seus dados.</p><button class="btn m wide" data-a="importa">Escolher o arquivo</button><button class="btn o wide" data-a="comeca0">Adicionar um livro à mão</button><button class="btn o wide" data-a="sair">Sair</button></section></div>`}
 
 /* ---------- navegação ---------- */
-const TELAS={agora,tenho,colecao,novo,entrar:()=>entrar(),vazia};
+const TELAS={frases,agora,tenho,colecao,novo,entrar:()=>entrar(),vazia};
 function vai(t,topo=true){
+  if(scan)paraScan();
   if(token&&carregou&&!B.length&&t!=='novo')t='vazia';
   S.tela=t;document.body.dataset.tela=t;const y=scrollY,f=document.activeElement,sel=f?.dataset?.a&&$('#main').contains(f)?`[data-a="${f.dataset.a}"]`+['id','k','i'].map(x=>f.dataset[x]?`[data-${x}="${CSS.escape(f.dataset[x])}"]`:'').join(''):f?.id?'#'+CSS.escape(f.id):'';
   if(topo)lim=48;$('#main').innerHTML=TELAS[t]();$('#nav').hidden=t==='entrar'||t==='vazia';
@@ -224,20 +269,22 @@ function camada(html,cls,rotulo){fecha(false);volta=document.activeElement;const
 function fecha(foco=true){const L=$$('.cam');if(!L.length)return;L.forEach(e=>e.remove());U=null;document.documentElement.classList.remove('preso');$('#main').inert=$('#nav').inert=false;if(foco&&volta?.isConnected)volta.focus({preventScroll:true})}
 
 /* ---------- leitura ---------- */
+const guardado=id=>{const l=D.leitura[id]||{};return{...(l.frase?{frase:l.frase}:{}),...(l.notas?.length?{notas:l.notas}:{})}};
 async function comeca(id,via=''){fecha(false);const b=por(id);if(!b)return;
-  const{r,feita}=comMissao(()=>grava('leitura',id,{...(D.leitura[id]?.frase?{frase:D.leitura[id].frase}:{}),s:'lendo',quando:agoraISO(),ini:agoraISO(),...(via?{via}:{})}));
+  const{r,feita}=comMissao(()=>grava('leitura',id,{...guardado(id),s:'lendo',quando:agoraISO(),ini:agoraISO(),...(via?{via}:{})}));
   S.atual=id;S.mao=S.mao.filter(c=>c.id!==id);vai('agora');const p=$('.palco'),m=$('.moca',p);an(p,[{clipPath:'circle(0 at 50% 100%)'},{clipPath:'circle(150% at 50% 100%)'}],{duration:560,easing:'cubic-bezier(.77,0,.175,1)'});sobe(m,160);chapeu(m,560);an($('.seg',m),[{transform:'translateY(60%) scale(.5)'},{transform:'none'}],{duration:460,delay:620,easing:mola});
   if(await r)aviso(feita?'Missão feita':'Boa leitura');if(feita)pecas(24)}
 async function fim(){const b=por(S.atual);if(!b||fim.t)return;fim.t=1;const k=kd(b.c),ined=k!=='base'&&!catsLidas().has(k),l=D.leitura[b.id];
   try{await an($('.palco .seg'),[{transform:'none'},{transform:'translateY(8%)',offset:.2},{transform:'translateY(-75%) rotate(-8deg)',offset:.62,easing:'ease-in'},{transform:'none'}],{duration:680,easing:'ease-out'});
   const{r,feita}=comMissao(()=>grava('leitura',b.id,{...l,s:'lido',quando:agoraISO(),jogo:true}));vai('agora');festa(b,k,ined,feita);
   if(!await r)fecha()}finally{fim.t=0}}
-async function festa(b,k,ined,feita){const p=P[k],n=catsLidas().size;
-  const c=camada(`<div class="cena" style="--r:${p.r};${cor(p.b)}"><h1>${ined?'Personagem nova':'Livro terminado'}</h1>${moca(k,b,'<span class="carimbo">Lido</span>')}</div><form class="pe" data-f="festa" data-id="${h(b.id)}" style="${cor(p.r)}"><p>${ined?`${h(p.n)} entrou na sua coleção: ${n} de ${CH.length}.`:`${h(b.t)} foi para os lidos.`}${feita?' <b>Missão feita.</b>':''}</p><label>O que ficou deste livro para você?<textarea class="campo area" id="frase" maxlength="500" rows="2" placeholder="Uma frase, se quiser">${h(D.leitura[b.id]?.frase)}</textarea></label><button class="btn wide ${bot(k)}">Escolher o próximo</button><button class="btn wide o" type="button" data-a="vercol">Ver a coleção</button></form>`,'fim festa',ined?'Personagem nova':'Livro terminado');
+async function festa(b,k,ined,feita){const p=P[k],n=catsLidas().size,n0=notas(b.id).find(x=>x.texto),primeira=n0?`<p class="parou"><b>No começo você escreveu:</b> ${h(n0.texto)}</p>`:'',det=k!=='base'?NIVEIS.indexOf(lidosC(k)):-1;
+  const c=camada(`<div class="cena" style="--r:${p.r};${cor(p.b)}"><h1>${ined?'Personagem nova':'Livro terminado'}</h1>${moca(k,b,'<span class="carimbo">Lido</span>')}</div><form class="pe" data-f="festa" data-id="${h(b.id)}" style="${cor(p.r)}"><p>${ined?`${h(p.n)} entrou na sua coleção: ${n} de ${CH.length}.`:`${h(b.t)} foi para os lidos.${det>=0?` <b>A personagem ganhou ${DET[det]}.</b>`:''}`}${feita?' <b>Missão feita.</b>':''}</p>${primeira}<label>${pfim(b.id)}<textarea class="campo area" id="frase" maxlength="500" rows="2" placeholder="Uma frase, se quiser">${h(D.leitura[b.id]?.frase)}</textarea></label><button class="btn wide ${bot(k)}">Escolher o próximo</button><button class="btn wide o" type="button" data-a="vercol">Ver a coleção</button></form>`,'fim festa',ined?'Personagem nova':'Livro terminado');
   const m=$('.moca',c);an(c,[{clipPath:'circle(0 at 50% 60%)'},{clipPath:'circle(130% at 50% 60%)'}],{duration:520,easing:'cubic-bezier(.77,0,.175,1)'});
   an($('.carimbo',c),[{transform:'scale(3.2)',opacity:0},{transform:'scale(.92)',opacity:1,offset:.7},{transform:'none',opacity:1}],{duration:340,delay:1050,easing:'ease-in'});
   if(ined&&!calmo){an(m,[{filter:'brightness(0) opacity(.4)'},{filter:'brightness(0) opacity(.4)',offset:.55},{filter:'brightness(1) opacity(1)'}],{duration:900});chapeu(m,620)}else sobe(m,120);
   await espera(ined?900:500);if(c.isConnected)pecas(ined||feita?46:28)}
+function para(v,t){const id=S.atual,old=D.leitura[id];if(!old)return;S.notaAberta=false;grava('leitura',id,{...old,s:v,quando:agoraISO()});vai('agora');aviso(t,()=>{grava('leitura',id,old);S.atual=id;vai('agora')})}
 async function guardaFrase(){const f=$('.festa form');if(!f)return;const t=$('#frase').value.trim(),id=f.dataset.id,l=D.leitura[id];if(l&&t!==(l.frase||''))await grava('leitura',id,{...l,frase:t})}
 function vira(e){const i=+e.dataset.i,c=S.mao[i],d=e.parentElement;an($('.moca',e),[{transform:'none'},{transform:'translateY(-9%)',offset:.35},{transform:'translateY(110%)'}],{duration:420,easing:'ease-in'}).then(()=>{c.v=1;guarda('mb-mao',{mao:S.mao,mcat:S.mcat});d.innerHTML=cartaH(c,i);$('.sorte',d).focus({preventScroll:true});an($('.sorte',d),[{transform:'rotateY(-85deg)'},{transform:'rotateY(12deg)',offset:.7},{transform:'none'}],{duration:420});an($('.btn',d),[{transform:'scale(.6)',opacity:0},{transform:'none',opacity:1}],{duration:260,delay:180,easing:mola})})}
 /* duelo: quem ganha fica, quem perde sai; no máximo 5 rodadas */
@@ -255,16 +302,15 @@ async function vence(l){if(!U||U.trava)return;const J=U;U.trava=1;const c=$('.du
 /* ---------- ficha ---------- */
 function fichaH(b,via,ap){const k=kd(b.c),p=P[k],s=est(b),l=D.leitura[b.id];
   return`<button class="fecha" data-a="fecha">Fechar</button><div class="cena" style="--r:${p.r};${cor(p.b)}">${moca(k,b)}</div><div class="pe" style="${cor(p.r)}"><h2>${h(b.t)}</h2><p>${h(b.a||'Autor a completar')}</p><p class="cat">${h(b.c)}</p>
-  <div class="tri" role="group" aria-label="Situação da leitura">${[['','Não lido'],['lendo','Lendo'],['lido','Lido']].map(([v,t])=>`<button data-a="situacao" data-k="${v||'nao'}" data-id="${h(b.id)}" aria-pressed="${s===v}">${t}</button>`).join('')}</div>
-  ${s===''?`<button class="btn wide ${bot(k)}" data-a="ler" data-via="${h(via)}" data-id="${h(b.id)}">Começar a ler</button>`:''}
-  ${s==='lido'?`<form data-f="frase" data-id="${h(b.id)}" class="ffrase"><label>O que ficou deste livro para você?<textarea class="campo area" id="ffrase" maxlength="500" rows="2">${h(l?.frase)}</textarea></label><button class="btn w">Salvar frase</button></form>`:''}
+  <div class="tri" role="group" aria-label="Situação da leitura">${[['','Não lido'],['lendo','Lendo'],['lido','Lido'],['pausado','Pausado'],['largado','Não continuei']].map(([v,t])=>`<button data-a="situacao" data-k="${v||'nao'}" data-id="${h(b.id)}" aria-pressed="${s===v}">${t}</button>`).join('')}</div>
+  ${b.ed?`<p>${h(b.ed)}</p>`:''}${s===''||s==='pausado'?`<button class="btn wide ${bot(k)}" data-a="ler" data-via="${s?'volta':h(via)}" data-id="${h(b.id)}">${s?'Retomar a leitura':'Começar a ler'}</button>`:''}${notas(b.id).length?`<button class="btn wide o" data-a="frases" data-fr="${h(b.id)}">${plu(notas(b.id).length,'Ver 1 anotação','Ver as '+notas(b.id).length+' anotações').replace(/^\d+ /,'')}</button>`:''}
+  ${s==='lido'?`<form data-f="frase" data-id="${h(b.id)}" class="ffrase"><label>${pfim(b.id)}<textarea class="campo area" id="ffrase" maxlength="500" rows="2">${h(l?.frase)}</textarea></label><button class="btn w">Salvar frase</button></form>`:''}
   ${ap?`<p><b>Apagar este livro?</b> Ele vai para “Apagados”, de onde você pode trazer de volta.</p><div class="dupla"><button class="btn w" data-a="apagaSim" data-id="${h(b.id)}">Apagar livro</button><button class="btn o" data-a="apagaNao" data-id="${h(b.id)}">Não apagar</button></div>`:`<div class="dupla"><button class="btn o" data-a="edita" data-id="${h(b.id)}">Editar</button><button class="btn o" data-a="apaga" data-id="${h(b.id)}">Apagar</button></div>`}</div>`}
 function ficha(id,via=''){const b=por(id);if(!b)return;const c=camada(fichaH(b,via),'fim ficha',b.t);c.dataset.id=id;c.dataset.via=via;an(c,[{transform:'translateY(100%)'},{transform:'none'}],{duration:380,easing:'cubic-bezier(.32,.72,0,1)'});chapeu($('.moca',c),300)}
 function reficha(ap){const c=$('.ficha');if(!c)return;const y=c.scrollTop,a=document.activeElement?.dataset;c.innerHTML=fichaH(por(c.dataset.id),c.dataset.via,ap);c.scrollTop=ap?c.scrollHeight:y;(ap?$('[data-a=apagaNao]',c):a?.k&&$(`[data-a=situacao][data-k=${a.k}]`,c)||c).focus({preventScroll:true})}
-function situacao(id,v){const old=D.leitura[id];if((old?.s||'')===v)return;
-  const extra=old?.frase?{frase:old.frase}:{};
-  grava('leitura',id,v?{...(old||{}),...extra,s:v,quando:agoraISO(),...(v==='lendo'?{ini:agoraISO(),jogo:false}:{}),...(v==='lido'&&old?.s==='lendo'?{jogo:true}:{})}:null).then(ok=>{if(!ok)reficha()});
-  if(v==='lendo')S.atual=id;reficha();vai(S.tela,false);aviso(v==='lido'?'Marcado como lido':v?'Marcado como lendo':'Marcado como não lido',()=>{grava('leitura',id,old||null);reficha();vai(S.tela,false)})}
+function situacao(id,v){const old=D.leitura[id];if(est(por(id))===v)return;const g=guardado(id);
+  grava('leitura',id,v?{...(old||{}),s:v,quando:agoraISO(),...(v==='lendo'?{ini:agoraISO(),jogo:false}:{}),...(v==='lido'&&old?.s==='lendo'?{jogo:true}:{})}:Object.keys(g).length?{...g,s:'nao'}:null).then(ok=>{if(!ok)reficha()});
+  if(v==='lendo')S.atual=id;reficha();vai(S.tela,false);aviso('Marcado como: '+(NOME[v]||'Não lido').toLowerCase(),()=>{grava('leitura',id,old||null);reficha();vai(S.tela,false)})}
 
 /* ---------- cadastro ---------- */
 async function reduz(arq){const u=URL.createObjectURL(arq);try{const i=new Image;i.src=u;await i.decode();const e=Math.min(1,420/i.naturalWidth,640/i.naturalHeight),c=document.createElement('canvas');c.width=Math.round(i.naturalWidth*e);c.height=Math.round(i.naturalHeight*e);const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(i,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.82)}finally{URL.revokeObjectURL(u)}}
@@ -275,14 +321,48 @@ async function salva(){lerForm();const f=S.form,er=$('#erro'),b=$('#salvar');if(
   if(b.disabled)return;b.disabled=true;b.textContent='Salvando…';const nova=!f.id,id=f.id||slug(f.t)+'-'+Date.now().toString(36);let img=f.capa?0:f.img;
   try{if(f.foto){await api('capa',{id,img:f.foto});img=Date.now();FOTO.set(id+img,f.foto)}else if(!nova&&!img&&por(id)?.img)await api('capa',{id,img:null})}
   catch(e){b.disabled=false;b.textContent='Salvar';if(!(e instanceof Sessao))aviso('Não consegui salvar a foto. Tente de novo.');return}
-  const ok=await grava('livros',id,{t:f.t.trim(),a:f.a.trim(),c:f.c,capa:f.foto?'':f.capa,img,...(D.livros[id]?.apagado?{apagado:D.livros[id].apagado}:{})});
+  const ok=await grava('livros',id,{t:f.t.trim(),a:f.a.trim(),c:f.c,capa:f.foto?'':f.capa,img,ed:f.ed.trim(),isbn:f.isbn,...(!f.capa&&!f.foto&&!img&&(f.semCapa||D.livros[id]?.semCapa)?{semCapa:1}:{}),...(D.livros[id]?.apagado?{apagado:D.livros[id].apagado}:{})});
   if(!ok){if($('#salvar')){$('#salvar').disabled=false;$('#salvar').textContent='Salvar'}return}
-  const de=f.de;S.form=null;if(nova){S.q=por(id).t;S.cat='';S.filtro='todos';S.marca=false;vai('tenho');an($('#total'),[{transform:'scale(.8)'},{transform:'scale(1.08)',offset:.6},{transform:'none'}],{duration:480});aviso('Livro adicionado. Agora são '+vivos().length)}else{vai(de||'tenho');ficha(id);aviso('Alterações salvas')}}
-let nB=0;async function buscaCapa(){lerForm();const f=S.form,x=$('#achadas'),q=(f.t+' '+f.a).trim();if(!f.t.trim()){x.innerHTML='<p>Escreva o título primeiro.</p>';$('#nt').focus();return}const n=++nB;x.innerHTML='<p>Buscando capas…</p>';
-  try{const j=await api('livros?q='+encodeURIComponent(q.slice(0,120))),L=(j.itens||[]).filter(i=>/^https:/.test(i.capa)).slice(0,18);if(n!==nB||!$('#achadas'))return;
-    $('#achadas').innerHTML=L.length?`<p>Toque na capa certa.</p><div class="achadas">${L.map(i=>`<button type="button" data-a="pegaCapa" data-u="${h(i.capa)}" aria-label="${h([i.ti,i.au,i.ed].filter(Boolean).join(', '))}"><img src="${h(i.capa)}" alt="" referrerpolicy="no-referrer"><span>${h(i.ed||i.ti)}</span></button>`).join('')}</div>`:`<p>${j.tudoFalhou?'Os sites de livros não responderam. Tente de novo mais tarde.':'Nenhuma capa encontrada.'} Você pode usar uma foto.</p>`}
-  catch(e){if(n===nB&&$('#achadas'))$('#achadas').innerHTML='<p>A busca não funcionou. Tente de novo ou use uma foto.</p>'}}
-
+  const de=f.de;S.form=null;ACH={msg:'',res:null,todas:false};if(nova){S.q=por(id).t;S.cat='';S.filtro='todos';S.marca=false;vai('tenho');an($('#total'),[{transform:'scale(.8)'},{transform:'scale(1.08)',offset:.6},{transform:'none'}],{duration:480});aviso('Livro adicionado. Agora são '+vivos().length)}else{vai(de||'tenho');ficha(id);aviso('Alterações salvas')}}
+/* Edições: a mesma busca do Pinakes (/api/livros): uma linha por edição, com as brasileiras primeiro. */
+const isIsbn=c=>{c=String(c||'').replace(/\D/g,'');if(!/^97[89]\d{10}$/.test(c))return false;let t=0;for(let i=0;i<12;i++)t+=+c[i]*(i%2?3:1);return(10-t%10)%10===+c[12]};
+const isbnDe=v=>{const c=String(v||'').replace(/[^\dXx]/g,'');if(isIsbn(c))return c;if(/^\d{9}[\dXx]$/.test(c)){const b='978'+c.slice(0,9);let t=0;for(let i=0;i<12;i++)t+=+b[i]*(i%2?3:1);return b+(10-t%10)%10}return''};
+let nB=0,ACH={msg:'',res:null,todas:false};
+function achadasH(){const L=ACH.res||[],pt=L.filter(x=>x.br||x.pt),V=ACH.todas||!pt.length?L:pt;
+  return`${ACH.msg?`<p>${h(ACH.msg)}</p>`:''}${V.length?`<p><b>Toque na sua edição</b>${pt.length&&!ACH.todas?', em português':''}</p><ul class="edicoes">${V.map(x=>`<li><button type="button" data-a="pegaEd" data-i="${L.indexOf(x)}">${x.capa?`<img src="${h(x.capa)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:'<span class="semcapa">Sem capa</span>'}<span><b>${h(x.ti)}</b><span>${h(x.au||'Autoria não informada')}</span>${x.ed?`<span>${h(x.ed)}</span>`:''}${x.isbn?`<span>ISBN ${h(x.isbn)}</span>`:''}${x.br?'<em>Edição brasileira</em>':x.pt?'<em>Em português</em>':''}</span></button></li>`).join('')}</ul>${V.length<L.length?`<button class="btn o wide" type="button" data-a="todasEd">Mostrar também ${plu(L.length-V.length,'edição','edições')} em outras línguas</button>`:''}`:''}`}
+const poeAch=o=>{ACH={todas:false,...o};const x=$('#achadas');if(x)x.innerHTML=achadasH()};
+async function buscaEd(q){lerForm();q=String(q??S.form.eq??'').trim().slice(0,120);if(q.length<2){poeAch({msg:'Escreva pelo menos 2 letras.'});$('#eq')?.focus();return}
+  const n=++nB,c=isbnDe(q);poeAch({msg:'Buscando edições…'});let res=[],msg='';
+  try{if(c){const j=await api('livros?isbn='+c);if(j.livro)res=[j.livro];else msg=j.semResposta?'As bases de livros não responderam. Tente de novo.':'Não encontrei este ISBN. Tente pelo título ou preencha à mão.'}
+    else{const j=await api('livros?q='+encodeURIComponent(q));res=j.itens||[];if(!res.length)msg=j.tudoFalhou?'As bases de livros não responderam. Tente de novo.':'Nenhuma edição encontrada. Tente só o título ou preencha à mão.'}}
+  catch(e){if(e instanceof Sessao)return;msg='As bases de livros não responderam. Tente de novo.'}
+  if(n!==nB||S.tela!=='novo')return;poeAch({res,msg});if(c&&res.length===1)pegaEd(0)}
+function pegaEd(i){const x=ACH.res?.[i],f=S.form;if(!x||!f)return;lerForm();if(!f.id||!f.t.trim()){f.t=x.ti;f.a=x.au||f.a}f.ed=x.ed||'';f.isbn=x.isbn||'';if(x.capa){f.capa=x.capa;f.foto=''}f.ok=0;f.eq=$('#eq').value;ACH={msg:x.capa?'Edição escolhida. Confira os dados abaixo e salve.':'Edição escolhida, mas ela veio sem capa. Você pode usar uma foto.',res:null,todas:false};vai('novo',false);$('#nt').scrollIntoView({block:'center',behavior:calmo?'auto':'smooth'})}
+/* código de barras */
+let scan=null,zx=null;
+const chamaZX=()=>zx||(zx=new Promise((ok,no)=>{const e=document.createElement('script');e.src='https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js';e.integrity='sha384-BzBxP10ZE72aitqj5UMmUsbKFliP/DZqA8Wq+BNNhlIJDGoEd1tpkMYXOg9+n6sB';e.crossOrigin='anonymous';e.onload=()=>window.ZXing?ok():no();e.onerror=()=>{zx=null;no()};document.head.append(e)}));
+function paraScan(){try{scan?.stop()}catch(e){}scan=null;if($('#scan'))$('#scan').hidden=true;if($('[data-a=scan]'))$('[data-a=scan]').hidden=false}
+function achou(c){navigator.vibrate?.(60);paraScan();$('#eq').value=c;buscaEd(c)}
+async function abreScan(){if(!navigator.mediaDevices?.getUserMedia){aviso('Este navegador não abre a câmera. Digite o ISBN.');return}
+  $('#scan').hidden=false;$('[data-a=scan]').hidden=true;const v=$('#scan-v'),m=$('#scan-msg'),cam={video:{facingMode:{ideal:'environment'}},audio:false};m.textContent='Abrindo a câmera…';
+  try{let nat=false;if('BarcodeDetector'in window)try{nat=(await BarcodeDetector.getSupportedFormats()).includes('ean_13')}catch(e){}
+    if(nat){const st=await navigator.mediaDevices.getUserMedia(cam),pare=()=>st.getTracks().forEach(t=>t.stop());if(!v.isConnected||$('#scan').hidden){pare();return}v.srcObject=st;await v.play();const det=new BarcodeDetector({formats:['ean_13']}),eu=scan={stop:pare};(async function roda(){if(scan!==eu)return;if(!v.isConnected){paraScan();return}try{const c=(await det.detect(v)).map(x=>x.rawValue).find(isIsbn);if(c){achou(c);return}}catch(e){}setTimeout(roda,180)})()}
+    else{await chamaZX();if(!v.isConnected||$('#scan').hidden)return;const rd=new ZXing.BrowserMultiFormatReader(new Map([[ZXing.DecodeHintType.POSSIBLE_FORMATS,[ZXing.BarcodeFormat.EAN_13]]]),250),eu=scan={stop:()=>rd.reset()};await rd.decodeFromConstraints(cam,v,r=>{if(r&&scan===eu&&isIsbn(r.getText()))achou(r.getText())});if(scan!==eu||!v.isConnected){rd.reset();return}}
+    m.textContent='Aponte para o código de barras do livro.'}
+  catch(e){paraScan();aviso(e?.name==='NotAllowedError'?'Permita a câmera nas configurações do navegador.':'Não consegui abrir a câmera. Digite o ISBN.')}}
+/* capas automáticas: procura, uma por vez, a edição em português dos livros sem capa que estão na tela */
+const AUTO=()=>pega('mb-auto')!=='0';let rodando=false;const tentou=new Set();
+function combina(b,x){if(!x.capa||!(x.br||x.pt))return false;const base=t=>norm(t).split(/[(:;/]/)[0].replace(/[^a-z0-9]+/g,' ').trim(),t=base(b.t),u=base(x.ti);if(!t||!(u===t||u.startsWith(t+' ')&&t.length>8))return false;
+  if(!b.a||/^(v[aá]rios|an[oô]nimo)/i.test(b.a))return u===t;const nx=' '+norm(x.au).replace(/[^a-z]+/g,' ')+' ';return norm(b.a.split(/[,;(]| e /)[0]).split(/[^a-z]+/).filter(w=>w.length>3).slice(-1).some(w=>nx.includes(' '+w+' '))}
+async function autoCapas(){if(rodando||!AUTO()||!carregou||!token)return;rodando=true;let ruins=0;
+  try{while(AUTO()&&token&&carregou&&!document.hidden&&['agora','tenho','colecao','frases'].includes(S.tela)&&ruins<3){
+      const vis=$$('[data-auto]').filter(e=>{const r=e.getBoundingClientRect();return r.width&&r.bottom>-400&&r.top<innerHeight+900}).map(e=>e.dataset.auto),b=vis.map(por).find(b=>b&&!b.capa&&!b.img&&!tentou.has(b.id)&&!D.livros[b.id].semCapa);if(!b)break;tentou.add(b.id);
+      try{const q=(b.t.split(/[(:;/]/)[0].trim()+(/^(v[aá]rios|an[oô]nimo)/i.test(b.a)?'':' '+b.a.split(/[,;(]/)[0])).trim().slice(0,120),j=await api('livros?q='+encodeURIComponent(q));if(j.tudoFalhou){ruins++;tentou.delete(b.id);await new Promise(r=>setTimeout(r,3e3));continue}
+        ruins=0;const x=(j.itens||[]).find(x=>combina(b,x)),v=D.livros[b.id];if(!v||v.capa||v.img||S.form?.id===b.id)continue;if(!x&&(j.falhas||[]).some(f=>/Martins/.test(f)))continue; // a livraria não respondeu: tenta em outro dia
+        
+        if(await grava('livros',b.id,x?{...v,capa:x.capa,auto:1,...(v.ed||!x.ed?{}:{ed:x.ed}),...(v.isbn||!x.isbn?{}:{isbn:x.isbn})}:{...v,semCapa:1})&&x)$$('[data-auto]').filter(e=>e.dataset.auto===b.id).forEach(e=>{e.outerHTML=capa(por(b.id))})}
+      catch(e){if(e instanceof Sessao)break;ruins++}
+      await new Promise(r=>setTimeout(r,350))}}finally{rodando=false}}
 /* ---------- cópia dos dados ---------- */
 async function exporta(){aviso('Preparando a cópia…');try{await busca();const capas={},L=B.filter(b=>b.img);for(let i=0;i<L.length;i+=4)await Promise.all(L.slice(i,i+4).map(async b=>{const v=FOTO.get(b.id+b.img)||(await api('capa?id='+encodeURIComponent(b.id))).img;if(v)capas[b.id]=v}));
   const u=URL.createObjectURL(new Blob([JSON.stringify({minhaBiblioteca:1,...D,capas})],{type:'application/json'})),a=document.createElement('a');a.href=u;a.download=`minha-biblioteca-${iso(new Date())}.json`;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),6e4);aviso('Cópia pronta')}catch(e){if(!(e instanceof Sessao))aviso('Não consegui preparar a cópia. Tente de novo.')}}
@@ -298,36 +378,42 @@ async function importaSim(e){const j=IMP;if(!j)return;e.disabled=true;$('.cam [d
 function sai(){token='';carregou=false;D=VAZIO();B=[];FOTO.clear();pedindo.clear();S.form=null;S.mao=[];['mb-token','mb-dados','mb-mao'].forEach(k=>guarda(k,null));fecha(false);vai('entrar')}
 
 /* ---------- ações ---------- */
-async function marcaDia(id,i){const tinha=!!D.diario[id],{r,feita}=comMissao(()=>grava('diario',id,tinha?null:{d:1})),li=$$('.dias li')[i];
-  li.classList.toggle('ok',!tinha);$('button',li).setAttribute('aria-pressed',!tinha);$('#li').textContent=hojeLeu()?'Lido hoje':'Hoje eu li';$('#missoes').outerHTML=missoes();
+const fitaN=id=>FITAS.filter(x=>diasDe(id).length>=x).length;
+async function marcaDia(id,i){const liv=S.atual,n0=fitaN(liv),tinha=leuNo(liv,id),{r,feita}=comMissao(()=>grava('diario',id,comDia(liv,id,!tinha))),li=$$('.dias li')[i];
+  li.classList.toggle('ok',!tinha);$('button',li).setAttribute('aria-pressed',!tinha);$('#li').textContent=hojeLeu()?'Lido hoje':'Hoje eu li';$('#missoes').outerHTML=missoes();const nova=fitaN(liv)>n0;$('.palco .fitas')?.remove();$('.palco .seg').insertAdjacentHTML('afterbegin',fitas(por(liv)));if(nova)an($('.palco .fitas i:last-child'),[{transform:'translateY(100%)'},{transform:'none'}],{duration:500,easing:mola});
   if(!tinha){an($('i',li),[{transform:'scale(.4)'},{transform:'scale(1.25)',offset:.6},{transform:'none'}],{duration:380});const m=$('.palco .moca');an($('.topo',m),[{transform:'none'},{transform:'translateY(-46px) rotate(9deg)'},{transform:'none'}],{duration:460});an($('.seg',m),[{transform:'none'},{transform:'translateY(-7%) rotate(-3deg)'},{transform:'none'}],{duration:420})}
-  if(await r&&!tinha){aviso(feita?'Missão feita':'Leitura marcada');if(feita)pecas(24)}}
+  if(await r&&!tinha){aviso(feita?'Missão feita':nova?`O livro ganhou uma fita: ${FITAS[n0]} dias de leitura`:'Leitura marcada');if(feita||nova)pecas(24)}}
 const A={
   li(){marcaDia(iso(new Date()),diaSem())},dia(e){marcaDia(e.dataset.id,+e.dataset.i)},fim,atual(e){S.atual=e.dataset.id;vai('agora');entra()},
-  parei(){const id=S.atual,old=D.leitura[id];grava('leitura',id,null);vai('agora',false);scrollTo(0,0);aviso('O livro voltou para os não lidos',()=>{grava('leitura',id,old);S.atual=id;vai('agora')})},
+  pausa(){para('pausado','Pausado. Suas anotações ficam guardadas')},larga(){para('largado','Registrado como não continuado')},
+  notaAbre(){S.notaAberta=true;vai('agora',false);$('#no').focus({preventScroll:true});$('.parou').scrollIntoView({block:'center'})},notaFecha(){S.notaAberta=false;vai('agora',false)},
+  frases(e){fecha(false);if(S.tela!=='frases')S.de=S.tela;S.fr=e.dataset.fr||'tudo';vai('frases')},voltaF(){vai(S.de==='frases'?'agora':S.de)},fr(e){S.fr=e.dataset.k;vai('frases',false)},
+  notaEdita(e){const b=por(e.dataset.id),i=+e.dataset.i,n=notas(b.id)[i];if(!n)return;camada(`<button class="fecha" data-a="fecha">Fechar</button><div class="cena simples" style="${cor('#cfb8ff')}"><h1>Anotação</h1></div><form class="pe" data-f="notaEdita" data-id="${h(b.id)}" data-i="${i}" style="${cor('#1f0b3d')}"><p>${h(b.t)}</p><label>Onde você parou?<input class="campo" id="mo" maxlength="80" value="${h(n.onde)}" autocomplete="off"></label><label>${h(n.p||'Sua anotação')}<textarea class="campo area" id="mx" maxlength="500" rows="4">${h(n.texto)}</textarea></label><button class="btn m wide">Salvar</button><button class="btn o wide" type="button" data-a="notaApaga" data-id="${h(b.id)}" data-i="${i}">Apagar anotação</button></form>`,'fim','Anotação')},
+  async notaApaga(e){const id=e.dataset.id,old=D.leitura[id],r=grava('leitura',id,{...old,notas:old.notas.filter((_,j)=>j!==+e.dataset.i)});fecha(false);vai(S.tela,false);if(await r)aviso('Anotação apagada',()=>{grava('leitura',id,old);vai(S.tela,false)})},
+  scan(){abreScan()},scanPara(){paraScan()},buscaEd(){buscaEd()},pegaEd(e){pegaEd(+e.dataset.i)},todasEd(){poeAch({...ACH,todas:true})},
+  autoCapas(e){guarda('mb-auto',AUTO()?'0':null);vai('agora',false);aviso(AUTO()?'Capas automáticas ligadas':'Capas automáticas desligadas')},
   async sorteia(){await Promise.all($$('#mao>div').map((d,i)=>an(d,[{transform:'none'},{transform:'translateY(40px) scale(.8)',opacity:0}],{duration:200,delay:i*50,fill:'both'})));sorteia();poeMao();$$('#mao>div').forEach((d,i)=>{an(d,[{transform:'translateY(60px)',opacity:0},{transform:'none',opacity:1}],{duration:360,delay:i*80});sobe($('.moca',d),i*80+120)})},
   vira,ler(e){comeca(e.dataset.id,e.dataset.via)},duelo(){duelo()},vence(e){vence(e.dataset.l)},fecha(){fecha()},ficha(e){ficha(e.dataset.id,e.dataset.via)},
   async vercol(){await guardaFrase();fecha(false);vai('colecao');entraCol()},
   situacao(e){situacao(e.dataset.id,e.dataset.k==='nao'?'':e.dataset.k)},
   apaga(){reficha(true)},apagaNao(){reficha()},
   async apagaSim(e){const id=e.dataset.id,old=D.livros[id];fecha(false);const r=grava('livros',id,{...old,apagado:Date.now()});vai(S.tela,false);if(await r)aviso('Livro apagado',()=>{grava('livros',id,old);vai(S.tela,false)})},
-  edita(e){const b=por(e.dataset.id),de=S.tela;fecha(false);S.form={id:b.id,t:b.t,a:b.a,c:b.c,capa:b.capa,img:b.img,foto:'',de};vai('novo')},
+  edita(e){const b=por(e.dataset.id),de=S.tela;fecha(false);ACH={msg:'',res:null,todas:false};S.form={id:b.id,t:b.t,a:b.a,c:b.c,capa:b.capa,img:b.img,ed:b.ed,isbn:b.isbn,foto:'',de};vai('novo')},
   cancela(){const f=S.form;S.form=null;vai(f?.de||'tenho')},
   apagados(){const L=B.filter(b=>b.apagado).sort((a,b)=>b.apagado-a.apagado);camada(`<button class="fecha" data-a="fecha">Fechar</button><div class="cena simples" style="${cor('#ffb81c')}"><h1>Apagados</h1></div><div class="pe" style="${cor('#fff')}"><ul class="linhas">${L.map(b=>`<li><div><b>${h(b.t)}</b><span>${h(b.a||'Autor a completar')}</span></div><button class="btn" data-a="traz" data-id="${h(b.id)}" aria-label="Trazer de volta ${h(b.t)}">Trazer de volta</button></li>`).join('')}</ul></div>`,'fim','Apagados')},
   async traz(e){const id=e.dataset.id,v={...D.livros[id]};delete v.apagado;const r=grava('livros',id,v);e.closest('li').remove();vai(S.tela,false);if(!$('.cam li'))fecha(false);if(await r)aviso('Livro de volta')},
   cat(e){S.cat=S.cat===e.dataset.c?'':e.dataset.c;$$('.catb').forEach(b=>b.setAttribute('aria-pressed',b.dataset.c===S.cat));if(S.cat)chapeu($('.moca',e));lim=48;poeG();cascata()},
   filtro(e){S.filtro=e.dataset.k;$$('[data-a=filtro]').forEach(b=>{const o=b.dataset.k===S.filtro;b.classList.toggle('o',!o);b.setAttribute('aria-pressed',o)});lim=48;poeG();cascata()},
-  limpaF(){S.cat='';S.filtro='todos';vai('tenho',false)},addQ(){S.form=formVazio(S.q.trim());if(S.cat)S.form.c=S.cat;vai('novo');entra()},
+  limpaF(){S.cat='';S.filtro='todos';vai('tenho',false)},addQ(){ACH={msg:'',res:null,todas:false};S.form=formVazio(S.q.trim());if(S.cat)S.form.c=S.cat;vai('novo');entra()},
   modo(){S.lista=!S.lista;vai('tenho',false)},marcar(){S.marca=true;S.memo={};S.lista=false;S.cat=S.q='';S.filtro='todos';vai('tenho');const b=$('.barra');b&&scrollTo(0,b.offsetTop-($('#nav').offsetTop?0:$('#nav').offsetHeight))},
   pronto(){S.marca=false;vai('tenho');aviso(plu(vivos().filter(lido).length,'livro lido','livros lidos'))},
   marca(e){const b=por(e.dataset.id),old=D.leitura[b.id];if(lido(b)){const v=S.memo[b.id]??null;S.memo[b.id]=old;grava('leitura',b.id,v?.s==='lido'?null:v)}else{const m=S.memo[b.id];S.memo[b.id]=old||null;grava('leitura',b.id,m?.s==='lido'?m:{s:'lido',quando:agoraISO(),...(old?.frase?{frase:old.frase}:{})})}
     $('.selo',e)?.remove();e.insertAdjacentHTML('beforeend',selo(b));e.setAttribute('aria-pressed',lido(b));$('#contas').innerHTML=contas();an(e,[{transform:'scale(.94)'},{transform:'none'}],{duration:180})},
   verCat(e){S.cat=e.dataset.c;S.filtro='lidos';S.q='';S.marca=false;vai('tenho');$('#g').scrollIntoView({block:'center'})},
   quero(e){const k=e.dataset.k,b=mist(monte(P[k].n))[0];an($('.moca',e),[{transform:'none'},{transform:'translateX(-6%)'},{transform:'translateX(6%)'},{transform:'none'}],{duration:260}).then(()=>b?ficha(b.id,'sombra'):aviso('Não há livros não lidos nesta categoria.'))},
-  ncat(e){lerForm();S.form.c=P[e.dataset.k].n;const x=$('.bolas').scrollLeft,y=$('#achadas').innerHTML;vai('novo',false);$('.bolas').scrollLeft=x;$('#achadas').innerHTML=y;chapeu($('.palco .moca'))},
-  buscaCapa,pegaCapa(e){lerForm();S.form.capa=e.dataset.u;S.form.foto='';const y=$('#achadas').innerHTML;vai('novo',false);$('#achadas').innerHTML=y;aviso('Capa escolhida. Falta salvar')},
+  ncat(e){lerForm();S.form.c=P[e.dataset.k].n;const x=$('.bolas').scrollLeft;vai('novo',false);$('.bolas').scrollLeft=x;chapeu($('.palco .moca'))},
   fotoCapa(){lerForm();escolheArquivo('image/*',async a=>{try{S.form.foto=await reduz(a);S.form.capa='';vai('novo',false);aviso('Foto escolhida. Falta salvar')}catch(e){aviso('Não consegui abrir esta foto.')}})},
-  tiraCapa(){lerForm();Object.assign(S.form,{foto:'',capa:'',img:0});vai('novo',false)},
+  tiraCapa(){lerForm();Object.assign(S.form,{foto:'',capa:'',img:0,semCapa:1});vai('novo',false)},
   planoAbre(){S.planoAberto=true;vai('agora',false);$('#pq').focus({preventScroll:true})},planoFecha(){S.planoAberto=false;vai('agora',false)},
   planoTira(){const old=D.perfil.plano;grava('perfil','plano',null);vai('agora',false);aviso('Plano tirado',()=>{grava('perfil','plano',old);vai('agora',false)})},
   missaoAbre(){S.missaoAberta=!S.missaoAberta;vai('agora',false)},
@@ -342,18 +428,23 @@ const F={
   livro(){salva()},
   async festa(){await guardaFrase();fecha(false);vai('agora');entra();setTimeout(()=>$('#depois')?.scrollIntoView({behavior:calmo?'auto':'smooth'}),calmo?0:900)},
   async frase(f){const l=D.leitura[f.dataset.id];if(await grava('leitura',f.dataset.id,{...l,frase:$('#ffrase').value.trim()}))aviso('Frase salva')},
+  async nota(f){const id=f.dataset.id,onde=$('#no').value.trim(),texto=$('#nx').value.trim(),l=D.leitura[id];if(!onde&&!texto){aviso('Escreva onde parou ou uma anotação');$('#no').focus();return}
+    S.notaAberta=false;const hoje=iso(new Date()),n0=fitaN(id),{r,feita}=comMissao(()=>{const a=grava('leitura',id,{...l,notas:[...(l.notas||[]),{em:agoraISO(),onde,texto,p:texto?$('#nx').dataset.p:''}]});return leuNo(id,hoje)?a:Promise.all([a,grava('diario',hoje,comDia(id,hoje,true))]).then(x=>x.every(Boolean))});vai('agora',false);if(await r){aviso(feita?'Missão feita':fitaN(id)>n0?'O livro ganhou uma fita':'Anotação salva');if(feita||fitaN(id)>n0)pecas(24)}},
+  async notaEdita(f){const id=f.dataset.id,l=D.leitura[id],i=+f.dataset.i,onde=$('#mo').value.trim(),texto=$('#mx').value.trim();if(!onde&&!texto){aviso('A anotação está vazia. Para tirar, toque em Apagar.');return}const r=grava('leitura',id,{...l,notas:l.notas.map((n,j)=>j===i?{...n,onde,texto}:n)});fecha(false);vai(S.tela,false);if(await r)aviso('Anotação salva')},
   async plano(){const q=$('#pq').value.trim().replace(/^quando eu /i,''),o=$('#po').value.trim().replace(/^vou ler /i,'').replace(/\.$/,'');if(!q||!o){$(q?'#po':'#pq').focus();aviso('Complete as duas partes do plano');return}S.planoAberto=false;const r=grava('perfil','plano',{quando:q,oque:o,em:agoraISO()});vai('agora',false);if(await r)aviso('Plano salvo')}};
 document.addEventListener('click',e=>{const n=e.target.closest('#nav [data-t]');if(n){const t=n.dataset.t;if(S.tela==='novo')lerForm();if(t==='novo'&&S.form?.id)S.form=null;S.marca=false;vai(t);if(t==='agora'||t==='novo')entra();if(t==='colecao')entraCol();return}
   const a=e.target.closest('[data-a]');if(a&&A[a.dataset.a]){A[a.dataset.a](a);return}
   if(e.target.closest('.palco .moca')){const p=$('.palco');chapeu($('.moca',p));an($('.seg',p),[{transform:'none'},{transform:'translateY(-10%) rotate(5deg)'},{transform:'none'}],{duration:420})}});
 document.addEventListener('submit',e=>{e.preventDefault();const f=e.target.dataset.f;if(F[f])F[f](e.target)});
 document.addEventListener('input',e=>{const i=e.target.id;if(i==='q'){S.q=e.target.value;lim=48;poeG()}
-  if(['nt','na','nc'].includes(i)){const k=kd(S.form.c);lerForm();S.form.ok=0;$('#erro').hidden=true;$('#nt').removeAttribute('aria-invalid');if(i==='nc'){if(kd(S.form.c)!==k){const y=$('#achadas').innerHTML,p=e.target.selectionStart;vai('novo',false);$('#achadas').innerHTML=y;$('#nc').value=e.target.value;$('#nc').setSelectionRange(p,p)}}else $('.palco .seg .c').outerHTML=capa(previa(),P[k].b+P[k].r)}});
+  if(i==='ne'&&S.form)S.form.ed=e.target.value;
+  if(['nt','na','nc'].includes(i)){const k=kd(S.form.c);lerForm();S.form.ok=0;$('#erro').hidden=true;$('#nt').removeAttribute('aria-invalid');if(i==='nc'){if(kd(S.form.c)!==k){const p=e.target.selectionStart;vai('novo',false);$('#nc').value=e.target.value;$('#nc').setSelectionRange(p,p)}}else $('.palco .seg .c').outerHTML=capa(previa(),P[k].b+P[k].r)}});
 document.addEventListener('change',e=>{const i=e.target.id;if(i==='ordem'){S.ordem=e.target.value;lim=48;poeG();cascata()}if(i==='mcat'){S.mcat=e.target.value;A.sorteia()}});
-addEventListener('keydown',e=>{if(e.key==='Escape'&&$('.cam')&&!$('.festa')&&!$('.cam [data-a=importaSim]:disabled'))fecha()});
+addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='eq'){e.preventDefault();buscaEd();return}if(e.key==='Escape'&&$('.cam')&&!$('.festa')&&!$('.cam [data-a=importaSim]:disabled'))fecha()});
+let tS;addEventListener('scroll',()=>{clearTimeout(tS);tS=setTimeout(autoCapas,500)},{passive:true});
 addEventListener('scroll',()=>{if(S.tela==='tenho'&&scrollY+innerHeight>document.documentElement.scrollHeight-900&&lim*(S.lista?2:1)<lista().length){const a=lim;lim+=48;if(S.lista&&!S.marca)poeG();else $('.grade')?.insertAdjacentHTML('beforeend',lista().slice(a,lim).map(capaB).join(''))}},{passive:true});
 /* ao voltar para o app, busca o que mudou em outro aparelho */
-document.addEventListener('visibilitychange',()=>{if(document.hidden||!token||Date.now()-ultima<6e4||$('.cam')||S.tela==='novo'||S.planoAberto||S.marca||document.activeElement?.id==='q')return;fila.then(busca).then(refaz).catch(()=>{})});
+document.addEventListener('visibilitychange',()=>{if(document.hidden||!token||Date.now()-ultima<6e4||$('.cam')||S.tela==='novo'||S.planoAberto||S.notaAberta||S.marca||document.activeElement?.id==='q')return;fila.then(busca).then(refaz).catch(()=>{})});
 addEventListener('online',()=>{if(token&&!carregou)busca().then(refaz).catch(()=>{})});
 
 /* ---------- início ---------- */

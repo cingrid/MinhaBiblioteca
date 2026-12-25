@@ -1,7 +1,7 @@
 // Minha Biblioteca — fotos de capa enviadas por ela, já reduzidas no aparelho.
 // GET /api/capa?id=...  -> { img }
 // POST { id, img }      -> grava (img null apaga)
-import { redis, cabecalhos, bloqueado, contaErro, lerToken } from "./_auth.js";
+import { banco, cabecalhos, bloqueado, contaErro, lerToken } from "./_auth.js";
 
 const MAX = 400_000;
 const chave = (id) => "mb:capa:" + id;
@@ -19,16 +19,16 @@ export default async function handler(req, res) {
     if (req.method === "GET") {
       const id = String(req.query.id || "");
       if (!idCerto(id)) return res.status(400).json({ erro: "pedido inválido" });
-      return res.status(200).json({ img: (await redis.get(chave(id))) || "" });
+      return res.status(200).json({ img: (await banco.get(chave(id))) || "" });
     }
     if (req.method === "POST") {
       const { id, img } = req.body && typeof req.body === "object" ? req.body : {};
       if (!idCerto(id)) return res.status(400).json({ erro: "pedido inválido" });
-      if (img === null) await redis.del(chave(id));
+      if (img === null) await banco.del(chave(id));
       else {
         if (typeof img !== "string" || !/^data:image\/(jpeg|webp|png);base64,[A-Za-z0-9+/=]+$/.test(img)) return res.status(400).json({ erro: "imagem inválida" });
         if (img.length > MAX) return res.status(413).json({ erro: "imagem grande demais" });
-        await redis.set(chave(id), img);
+        await banco.set(chave(id), img);
       }
       return res.status(200).json({ ok: true });
     }

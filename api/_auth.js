@@ -5,15 +5,12 @@
 // 1. O aparelho envia a senha uma única vez para /api/sessao.
 // 2. O servidor devolve um código (token) assinado com HMAC-SHA256, válido por 30 dias.
 // 3. O aparelho guarda só o token. A senha não fica salva em lugar nenhum.
-// 4. A chave da assinatura é derivada de APP_PASSWORD + uma versão guardada no Redis:
+// 4. A chave da assinatura é derivada de APP_PASSWORD + uma versão guardada no banco:
 //    trocar a senha na Vercel ou usar "Sair de todos os aparelhos" invalida todos os tokens.
-import { Redis } from "@upstash/redis";
+import { banco } from "./_banco.js";
 import { timingSafeEqual, createHash, createHmac, randomBytes } from "node:crypto";
 
-export const redis = new Redis({
-  url: process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL,
-  token: process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN,
-});
+export { banco };
 
 export const SESSAO_S = 30 * 24 * 60 * 60; // validade do token
 export const RENOVAR_S = 15 * 24 * 60 * 60; // renova quando faltar menos que isso
@@ -44,7 +41,7 @@ const chaveRl = (req) => "mb:rl:" + createHash("sha256").update(ipDe(req)).diges
 // true se o IP já passou do limite de erros
 export async function bloqueado(req, res) {
   try {
-    if (Number((await redis.get(chaveRl(req))) || 0) >= TENTATIVAS) {
+    if (Number((await banco.get(chaveRl(req))) || 0) >= TENTATIVAS) {
       res.setHeader("Retry-After", String(JANELA_S));
       res.status(429).json({ erro: "muitas tentativas" });
       return true;
@@ -56,14 +53,13 @@ export async function bloqueado(req, res) {
 }
 export async function contaErro(req) {
   try {
-    const n = await redis.incr(chaveRl(req));
-    if (n === 1) await redis.expire(chaveRl(req), JANELA_S);
+    await banco.incr(chaveRl(req), JANELA_S);
   } catch (e) {}
   await new Promise((r) => setTimeout(r, 700));
 }
 
 async function versao() {
-  return Number((await redis.get(VERSAO)) || 0);
+  return Number((await banco.get(VERSAO)) || 0);
 }
 const chaveAss = (ver) => sha("minha-biblioteca-sessao:" + process.env.APP_PASSWORD + ":" + ver + ":" + (process.env.SESSION_SECRET || ""));
 
@@ -97,5 +93,5 @@ export async function lerToken(req) {
 }
 
 export async function sairDeTodos() {
-  await redis.incr(VERSAO);
+  await banco.incr(VERSAO);
 }

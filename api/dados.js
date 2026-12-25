@@ -1,9 +1,9 @@
-// Minha Biblioteca — lê e grava os livros e as marcas de leitura no Upstash Redis.
+// Minha Biblioteca — lê e grava os livros e as marcas de leitura no banco Neon.
 // Toda chamada precisa do token de sessão (Authorization: Bearer ...), obtido em /api/sessao.
 // GET                     -> { livros, leitura, diario, perfil }
 // POST { coll, id, value} -> grava um item (value null apaga)
 // POST { importar }       -> grava vários itens de uma vez (cópia dos dados)
-import { redis, cabecalhos, bloqueado, contaErro, lerToken, novoToken, RENOVAR_S } from "./_auth.js";
+import { banco, cabecalhos, bloqueado, contaErro, lerToken, novoToken, RENOVAR_S } from "./_auth.js";
 
 const COLECOES = ["livros", "leitura", "diario", "perfil"];
 const chave = (c) => "mb:" + c;
@@ -21,13 +21,18 @@ export function limpa(coll, id, v) {
     const t = texto(v.t, 300);
     if (!t) return null;
     const capa = /^https:\/\/[^\s"'<>\\]{4,500}$/.test(v.capa || "") ? v.capa : "";
-    return semVazios({ t, a: texto(v.a, 200), c: texto(v.c, 60) || "Outros", capa, img: Number(v.img) || 0, apagado: Number(v.apagado) || 0 });
+    return semVazios({ t, a: texto(v.a, 200), c: texto(v.c, 60) || "Outros", capa, img: Number(v.img) || 0, ed: texto(v.ed, 200), isbn: /^97[89]\d{10}$/.test(v.isbn || "") ? v.isbn : "", auto: capa && v.auto ? 1 : 0, semCapa: v.semCapa ? 1 : 0, apagado: Number(v.apagado) || 0 });
   }
   if (coll === "leitura") {
-    if (v.s !== "lido" && v.s !== "lendo") return null;
-    return semVazios({ s: v.s, quando: data(v.quando), ini: data(v.ini), jogo: v.jogo === true, via: ["duelo", "carta", "sombra"].includes(v.via) ? v.via : "", frase: texto(v.frase, 500) });
+    if (!["lido", "lendo", "pausado", "largado", "nao"].includes(v.s)) return null;
+    const notas = (Array.isArray(v.notas) ? v.notas : []).slice(-200).map((n) => semVazios({ em: data(n && n.em), onde: texto(n && n.onde, 80), texto: texto(n && n.texto, 500), p: texto(n && n.p, 120) })).filter((n) => n.em && (n.onde || n.texto));
+    return semVazios({ notas: notas.length ? notas : "", s: v.s, quando: data(v.quando), ini: data(v.ini), jogo: v.jogo === true, via: ["duelo", "carta", "sombra", "volta"].includes(v.via) ? v.via : "", frase: texto(v.frase, 500) });
   }
-  if (coll === "diario") return /^\d{4}-\d\d-\d\d$/.test(id) ? { d: 1 } : null;
+  if (coll === "diario") {
+    if (!/^\d{4}-\d\d-\d\d$/.test(id)) return null;
+    const l = (Array.isArray(v.l) ? v.l : []).filter((x) => typeof x === "string" && ID.test(x)).slice(0, 20); // livros lidos no dia
+    return l.length ? { d: 1, l } : { d: 1 };
+  }
   if (id === "plano") return texto(v.quando, 120) && texto(v.oque, 120) ? { quando: texto(v.quando, 120), oque: texto(v.oque, 120), em: data(v.em) } : null;
   if (id === "missao") return Number.isInteger(v.p) && /^[a-z]{2,12}$/.test(v.k || "") ? { p: v.p, k: v.k } : null;
   return null;
@@ -44,7 +49,7 @@ export default async function handler(req, res) {
   }
   try {
     if (req.method === "GET") {
-      const vals = await Promise.all(COLECOES.map((c) => redis.hgetall(chave(c))));
+      const vals = await Promise.all(COLECOES.map((c) => banco.hgetall(chave(c))));
       const out = {};
       COLECOES.forEach((c, i) => (out[c] = vals[i] || {}));
       if (sessao.exp - Math.floor(Date.now() / 1000) < RENOVAR_S) out._sessao = await novoToken();
@@ -62,19 +67,19 @@ export default async function handler(req, res) {
             if (x) limpos[id] = x;
           }
           total[c] = Object.keys(limpos).length;
-          if (total[c]) await redis.hset(chave(c), limpos);
+          if (total[c]) await banco.hset(chave(c), limpos);
         }
         return res.status(200).json({ ok: true, total });
       }
       const { coll, id, value } = corpo;
       if (!COLECOES.includes(coll) || typeof id !== "string" || !ID.test(id)) return res.status(400).json({ erro: "pedido inválido" });
       if (value === null) {
-        await redis.hdel(chave(coll), id);
+        await banco.hdel(chave(coll), id);
         return res.status(200).json({ ok: true });
       }
       const limpo = limpa(coll, id, value);
       if (!limpo) return res.status(400).json({ erro: "valor inválido" });
-      await redis.hset(chave(coll), { [id]: limpo });
+      await banco.hset(chave(coll), { [id]: limpo });
       return res.status(200).json({ ok: true });
     }
     res.setHeader("Allow", "GET, POST");
