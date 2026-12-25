@@ -372,7 +372,7 @@ async function abreScan(){if(!navigator.mediaDevices?.getUserMedia){aviso('Este 
 /* capas automáticas: procura, uma por vez, a edição em português dos livros sem capa que estão na tela */
 const AUTO=()=>pega('mb-auto')!=='0';let rodando=false;const tentou=new Set();
 const MIU=new Set('a o as os e de da do das dos em no na nos nas um uma para por com ao the of and'.split(' ')),RUIDO=new Set('vol volume livro edicao ed bolso pocket luxo nova capa dura brochura texto integral 1 i'.split(' '));
-function combina(b,x){if(!x.capa||!(x.br||x.pt))return false;const au=new Set(partes(b.a+' '+x.au)),tk=t=>partes(t).filter(w=>!MIU.has(w)),caixa=/\bbox\b/i;if(caixa.test(b.t)!==caixa.test(x.ti))return false;
+function combina(b,x){if(!x.capa||!(x.br||x.pt))return false;const au=new Set(partes(b.a+' '+x.au)),tk=t=>partes(t).filter(w=>!MIU.has(w)),caixa=/\bbox\b/i;if(caixa.test(b.t)!==caixa.test(x.ti)||/graphic|quadrinhos|mang[aá]|\bhq\b|audiolivro|adapta/i.test(x.ti)&&!/quadrinhos|\bhq\b|graphic|mang/i.test(b.t+' '+b.c))return false;
   const t=tk(b.t.split(/[(:;/]/)[0]),u=tk(x.ti.split(/[(:;/]/)[0].split(/\s[-–]\s/)[0]),U=tk(x.ti.split(/[(:;/]/)[0]),igual=(p,q)=>p.length===q.length&&p.every((w,i)=>w===q[i]);if(!t.length)return false;
   const sobra=U.slice(t.length).every(w=>RUIDO.has(w)||au.has(w)),bate=igual(t,U)||igual(t,u)&&!/\bvol|\d/i.test(x.ti.slice(x.ti.search(/\s[-–]\s/)))||igual(t,U.slice(0,t.length))&&sobra;if(!bate)return false;
   if(!b.a||/^(v[aá]rios|an[oô]nimo)/i.test(b.a))return igual(t,U);const nx=new Set(partes(x.au));return partes(b.a.split(/[,;(]| e /)[0]).filter(w=>w.length>3).slice(-1).some(w=>nx.has(w))}
