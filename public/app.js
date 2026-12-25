@@ -212,8 +212,8 @@ function lista(){const q=norm(S.q.trim()),A=q?acha(S.q):null,az=(a,b)=>a.t.local
 let lim=48;
 const selo=b=>est(b)?`<span class="selo">${NOME[est(b)]}</span>`:'';
 const capaB=b=>`<button class="capa" data-a="${S.marca?'marca':'ficha'}" data-id="${h(b.id)}" ${S.marca?`aria-pressed="${lido(b)}"`:''} aria-label="${h([b.t,b.a,NOME[est(b)]||'não lido'].filter(Boolean).join(', '))}">${capa(b)}${selo(b)}</button>`;
-function grade(){const L=lista(),q=S.q.trim();
-  const r=q?`<h2 class="resp" role="status">${L.length?`Sim. Você tem ${plu(L.length,'livro','livros')}.`:S.cat||S.filtro!=='todos'?'Nada com estes filtros.':'Não. Você não tem.'}</h2>`:'';
+function grade(){const L=lista(),q=S.q.trim();document.body.classList.toggle('buscando',!!q&&!S.marca);
+  const r=q?`<h2 class="resp" role="status">${L.length?`Sim. Você tem ${plu(L.length,'livro','livros')}.`:S.cat||S.filtro!=='todos'?'Nada com estes filtros.':'Não. Você não tem.'}</h2>${L.length&&(S.cat||S.filtro!=='todos')?'<div class="nada"><button class="btn o" data-a="limpaF">Buscar em todos os livros</button></div>':''}`:'';
   const fim=q&&!S.marca?lojasH(q,L.length):'';
   if(!L.length)return`${r}<div class="nada"><p>${q&&(S.cat||S.filtro!=='todos')?'A busca olhou só os filtros marcados acima.':q?`Entre os seus livros, não há “${h(q)}”.`:'Nenhum livro aqui.'}</p>${S.cat||S.filtro!=='todos'?'<button class="btn o" data-a="limpaF">Tirar os filtros</button>':''}${q?'':'<button class="btn" data-a="addQ">Adicionar um livro</button>'}</div>${fim}`;
   if(S.lista&&!S.marca)return`${r}<ul class="linhas">${L.slice(0,lim*2).map(b=>`<li><button data-a="ficha" data-id="${h(b.id)}"><b>${h(b.t)}</b><span>${h(b.a||'Autor a completar')}</span>${est(b)?`<em>${NOME[est(b)]}</em>`:''}</button></li>`).join('')}</ul>${fim}`;
