@@ -1,0 +1,16 @@
+// temporário: só em endereço de teste, sem dados pessoais
+import { porTexto, porIsbn } from "./_livros.js";
+const UA = "MinhaBiblioteca/1.0 (app pessoal de leitura)";
+async function cru(u) { const t = Date.now(); try { const r = await fetch(u, { headers: { "user-agent": UA, accept: "application/json" }, signal: AbortSignal.timeout(9000) }); const x = await r.text(); let n = "?", ex = ""; try { const j = JSON.parse(x); n = Array.isArray(j) ? j.length : (j.docs || j.items || []).length; ex = Array.isArray(j) ? j.slice(0, 2).map((p) => [p.productName, p.brand, p.Autor, p.items?.[0]?.ean, p.ISBN]) : ""; } catch { ex = x.slice(0, 160); } return { s: r.status, n, ms: Date.now() - t, ex }; } catch (e) { return { erro: String(e), ms: Date.now() - t }; } }
+export default async function handler(req, res) {
+  if (process.env.VERCEL_ENV === "production") return res.status(404).end();
+  const M = "https://www.martinsfontespaulista.com.br/api/catalog_system/pub/products/search", out = {};
+  const q = String(req.query.q || "medeia"), e = encodeURIComponent(q);
+  if (req.query.campos) { const r = await fetch(`https://${req.query.campos}/api/catalog_system/pub/products/search/${e}?_from=0&_to=20`, { headers: { "user-agent": UA } }); const j = await r.json(); return res.json(j.slice(0, 6).map((p) => { const o = {}; for (const k in p) { const v = p[k]; if (!["description", "metaTagDescription", "items", "clusterHighlights", "productClusters", "searchableClusters", "categoriesIds", "link"].includes(k)) o[k] = String(Array.isArray(v) ? v.join("; ") : v).slice(0, 70); } o._img = p.items?.[0]?.images?.[0]?.imageUrl; o._ean = p.items?.[0]?.ean; o._ref = JSON.stringify(p.items?.[0]?.referenceId); return o; })); }
+  if (req.query.lojas) { await Promise.all(String(req.query.lojas).split(",").map(async (d) => (out[d] = await cru(`https://${d}/api/catalog_system/pub/products/search/${e}?_from=0&_to=39`)))); return res.json(out); }
+  if (req.query.marca) { out.b = await cru(`${M}/${e}?map=b&_from=0&_to=39`); out.fq = await cru(`${M}?fq=specificationFilter_brand:${e}&_from=0&_to=39`); return res.json(out); }
+  if (req.query.lista) { const L = q.split("|"); for (let i = 0; i < L.length; i += 5) await Promise.all(L.slice(i, i + 5).map(async (x) => { const [t, a] = x.split("~"); const r = await porTexto((t.split(/[(:;/]/)[0].trim() + (/^(v[aá]rios|an[oô]nimo)/i.test(a) ? "" : " " + a.split(/[,;(]/)[0])).trim()).catch(() => ({ itens: [] })); out[x] = r.itens.filter((i) => i.capa).slice(0, 12).map((i) => [i.ti, i.au, i.br || i.pt ? 1 : 0].join(" / ")); })); return res.json(out); }
+  if (req.query.cru) { const L = { mf: `${M}/${e}?_from=0&_to=39`, mfft: `${M}?ft=${e}&_from=0&_to=39`, ol: `https://openlibrary.org/search.json?q=${e}&lang=pt&limit=20&fields=title,author_name,editions,editions.title,editions.isbn,editions.cover_i` }; await Promise.all(Object.entries(L).map(async ([k, u]) => (out[k] = await cru(u)))); return res.json(out); }
+  await Promise.all(q.split("|").map(async (x) => { const t = Date.now(); try { const r = await porTexto(x); out[x] = { n: r.itens.length, pt: r.itens.filter((i) => i.br || i.pt).length, capa: r.itens.filter((i) => i.capa).length, falhas: r.falhas, ms: Date.now() - t, tres: r.itens.slice(0, 3).map((i) => [i.ti, i.au, i.ed, i.br].join(" / ")) }; } catch (e) { out[x] = String(e); } }));
+  res.json(out);
+}
