@@ -165,6 +165,7 @@ export function ordena(lista, q) {
   for (const x of L) {
     const t = norm(x.ti), a = norm(x.au), tudo = [t, a, norm(x.trad), norm(x.editora)].join(" ");
     const tem = palavras.filter((w) => tudo.includes(w)).length;
+    x.tem = tem;
     x.todas = tem === palavras.length;
     const sobra = t.split(/[^a-z0-9]+/).filter((w) => w && !MIUDAS.has(w) && !palavras.includes(w)).length; // título sem nada além do que foi buscado
     x.sc = (tem / (palavras.length || 1)) * 60
@@ -174,7 +175,7 @@ export function ordena(lista, q) {
       + (x.capa ? 8 : 0) + (x.isbn ? 4 : 0) - x.ord * 0.05;
   }
   const boas = L.filter((x) => x.todas);
-  return (boas.length ? boas : L.filter((x) => x.sc >= 30)).sort((x, y) => y.sc - x.sc).slice(0, 40).map((x) => ({ ...saida(x), exato: x.todas }));
+  return (boas.length ? boas : L.filter((x) => x.tem >= Math.max(1, palavras.length / 2))).sort((x, y) => y.sc - x.sc).slice(0, 40).map((x) => ({ ...saida(x), exato: x.todas }));
 }
 const naLoja = (l, termo) => json(`${l.base}/api/catalog_system/pub/products/search/${encodeURIComponent(termo)}?_from=0&_to=39`).then((j) => deLoja(j, l));
 /* Busca pelo nome da editora: a loja tem uma página por marca (ex.: /boitempo-editorial?map=b) */
