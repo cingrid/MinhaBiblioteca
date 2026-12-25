@@ -21,7 +21,7 @@ export function limpa(coll, id, v) {
     const t = texto(v.t, 300);
     if (!t) return null;
     const capa = /^https:\/\/[^\s"'<>\\]{4,500}$/.test(v.capa || "") ? v.capa : "";
-    return semVazios({ t, a: texto(v.a, 200), c: texto(v.c, 60) || "Outros", capa, img: Number(v.img) || 0, ed: texto(v.ed, 200), isbn: /^97[89]\d{10}$/.test(v.isbn || "") ? v.isbn : "", auto: capa && v.auto ? 1 : 0, semCapa: v.semCapa ? 1 : 0, apagado: Number(v.apagado) || 0 });
+    return semVazios({ t, a: texto(v.a, 200), c: texto(v.c, 60) || "Outros", capa, img: Number(v.img) || 0, ed: texto(v.ed, 200), isbn: /^97[89]\d{10}$/.test(v.isbn || "") ? v.isbn : "", auto: capa && v.auto ? 1 : 0, semCapa: Math.min(9, Number(v.semCapa) || 0), apagado: Number(v.apagado) || 0 });
   }
   if (coll === "leitura") {
     if (!["lido", "lendo", "pausado", "largado", "nao"].includes(v.s)) return null;

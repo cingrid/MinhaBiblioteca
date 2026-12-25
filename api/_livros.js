@@ -3,7 +3,9 @@
 // entre fontes quando o ISBN é o mesmo; nunca pelo título.
 const LOJAS = [
   // Livrarias brasileiras com catálogo público (API de busca da VTEX). A Livraria da Vila recusa servidores (403).
-  { nome: "Martins Fontes Paulista", base: "https://www.martinsfontespaulista.com.br", invertido: true }, // "CARSON, ANNE"
+  { nome: "Martins Fontes Paulista", base: "https://www.martinsfontespaulista.com.br", invertido: true, marcas: true }, // "CARSON, ANNE"
+  { nome: "Livraria Unesp", base: "https://www.livrariaunesp.com.br", marcas: true },
+  { nome: "Livrarias Curitiba", base: "https://www.livrariascuritiba.com.br" },
 ];
 const UA = "MinhaBiblioteca/1.0 (app pessoal de leitura)";
 const LIMITE_MS = 6000;
@@ -64,13 +66,13 @@ export function deLoja(j, loja) {
     return (p.items || []).map((it) => {
       const img = ((it.images || [])[0] || {}).imageUrl || "";
       return {
-        isbn: soIsbn(it.ean) || soIsbn(u("ISBN", "Código de barras")),
+        isbn: soIsbn(it.ean) || soIsbn(u("ISBN", "EAN13", "Código de barras")) || soIsbn((/97[89]\d{10}/.exec(p.productReference || "") || [""])[0]),
         ti: titulo(p.productName),
         au: pessoas(c("Autor", "Autores"), loja.invertido),
         trad: pessoas(c("Tradutor", "Tradutores", "Tradução"), loja.invertido),
-        editora: caixa(p.brand),
-        ano: ano(u("Ano de Edição", "Ano da edição", "Número da edição")),
-        pags: num(u("Número de Páginas", "Número de páginas")),
+        editora: caixa(u("Editora") || p.brand),
+        ano: ano(u("Ano de Edição", "Ano da edição", "Ano da Edição", "Ano de Publicação", "Número da edição")),
+        pags: num(u("Número de Páginas", "Número de páginas", "Páginas")),
         lingua: /portugu/i.test(u("Idioma")) ? "pt" : norm(u("Idioma")),
         capa: https(img.replace(/(\/arquivos\/ids\/\d+)(?=\/)/, "$1-400-auto")), // largura de 400 px
       };
@@ -163,6 +165,7 @@ export function ordena(lista, q) {
   for (const x of L) {
     const t = norm(x.ti), a = norm(x.au), tudo = [t, a, norm(x.trad), norm(x.editora)].join(" ");
     const tem = palavras.filter((w) => tudo.includes(w)).length;
+    x.tem = tem;
     x.todas = tem === palavras.length;
     const sobra = t.split(/[^a-z0-9]+/).filter((w) => w && !MIUDAS.has(w) && !palavras.includes(w)).length; // título sem nada além do que foi buscado
     x.sc = (tem / (palavras.length || 1)) * 60
@@ -172,13 +175,19 @@ export function ordena(lista, q) {
       + (x.capa ? 8 : 0) + (x.isbn ? 4 : 0) - x.ord * 0.05;
   }
   const boas = L.filter((x) => x.todas);
-  return (boas.length ? boas : L.filter((x) => x.sc >= 30)).sort((x, y) => y.sc - x.sc).slice(0, 40).map(saida);
+  return (boas.length ? boas : L.filter((x) => x.tem >= Math.max(1, palavras.length / 2))).sort((x, y) => y.sc - x.sc).slice(0, 40).map((x) => ({ ...saida(x), exato: x.todas }));
 }
 const naLoja = (l, termo) => json(`${l.base}/api/catalog_system/pub/products/search/${encodeURIComponent(termo)}?_from=0&_to=39`).then((j) => deLoja(j, l));
+/* Busca pelo nome da editora: a loja tem uma página por marca (ex.: /boitempo-editorial?map=b) */
+const naMarca = (l, limpo) => {
+  const s = norm(limpo).replace(/[^a-z0-9]+/g, "-").replace(/^editora-|-(editora|editorial)$/g, "");
+  return Promise.all([s, s + "-editorial", s + "-editora", "editora-" + s].map((m) => json(`${l.base}/api/catalog_system/pub/products/search/${m}?map=b&_from=0&_to=29`).then((j) => deLoja(j, l)).catch(() => []))).then((r) => r.flat());
+};
 export async function porTexto(q) {
   const limpo = q.replace(/[^\p{L}\p{N}]+/gu, " ").trim(), e = encodeURIComponent(limpo);
   const { partes, falhas } = await consulta([
     ...LOJAS.map((l) => [l.nome, naLoja(l, limpo)]),
+    ...(limpo.split(" ").length <= 3 ? LOJAS.filter((l) => l.marcas).map((l) => [l.nome, naMarca(l, limpo)]) : []),
     ["Google Books", google(q, "&langRestrict=pt")],
     ["Google Books", google(q)],
     ["Open Library", json(`https://openlibrary.org/search.json?q=${e}&lang=pt&limit=20&fields=title,author_name,editions,editions.title,editions.isbn,editions.cover_i,editions.publisher,editions.publish_date,editions.language`).then(deOpenLibrary)],
@@ -189,7 +198,7 @@ export async function porTexto(q) {
   const p = limpo.split(" ").filter((w) => w.length > 2 && !MIUDAS.has(norm(w)));
   if (!itens.some((x) => x.br) && p.length > 1) {
     const termos = [...new Set([p.slice(0, -1).join(" "), p.slice(0, 2).join(" "), p.slice(1, 3).join(" "), p[0], p[1]])].filter((t) => t !== limpo);
-    const mais = await consulta(LOJAS.flatMap((l) => termos.map((t) => [l.nome, naLoja(l, t)])));
+    const mais = await consulta(LOJAS.slice(0, 2).flatMap((l) => termos.map((t) => [l.nome, naLoja(l, t)])));
     itens = ordena([...partes.flat(), ...mais.partes.flat()], q);
   }
   return { itens, falhas: [...new Set(falhas)], tudoFalhou: falhas.length === partes.length };
